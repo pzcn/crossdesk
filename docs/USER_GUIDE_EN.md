@@ -149,6 +149,8 @@ On macOS, fullscreen moves the session into its own Space. Swipe left or right w
 
 Turning on **View only** releases held keys and mouse buttons, stops microphone forwarding and pauses clipboard sync for this connection. Resume control to turn the microphone back on, start a file transfer or change the remote display resolution.
 
+Once connected, the status bar in the lower-right corner shows the connection mode (direct or relay), round-trip time (RTT), total incoming bitrate, video packet loss, resolution, and display FPS. The signal icon turns amber or red when latency or loss is high. Click the bar to collapse it to the icon, then click again to expand it. For traffic by media type and codec details, open **Network statistics** in the toolbar.
+
 When a controller connects, the host shows **Controlled** and the number of connected devices to the left of the **☰** menu in the upper-right corner of the main window. Select **Controlled** to open a dropdown listing the controllers. From there you can send a file or disconnect a session. Click outside the dropdown or press Esc to close it.
 
 Desktop clients sync copied text and files in both directions by default. **Settings → General → Privacy → Clipboard sync** controls clipboard access for all connections on this computer. When it is on, use the session toolbar to turn sync on or off for the current device. CrossDesk remembers this choice when you reconnect. Turning sync off for a device revokes its outstanding file offers. Turn it back on to share the next copy without reconnecting. Configure the receiving directory under **Settings → General → File Save Path**. Closing the main window hides it and keeps the app running; use the system tray or menu-bar exit command to quit completely.
