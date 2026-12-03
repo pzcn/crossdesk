@@ -15707,20 +15707,6 @@
       "pt-BR": "Não foi possível capturar o mouse para o jogo",
       "tr": "Oyun için fare yakalanamadı",
       "he": "לא ניתן היה ללכוד את העכבר למשחק"
-    },
-    "视频丢包率": {
-      "zh-Hans": "视频丢包率",
-      "en": "Video packet loss",
-      "ru": "Потери видеопакетов",
-      "zh-Hant": "視訊封包遺失率",
-      "ja": "映像パケットロス",
-      "ko": "비디오 패킷 손실률",
-      "de": "Videopaketverlust",
-      "fr": "Perte de paquets vidéo",
-      "es": "Pérdida de paquetes de vídeo",
-      "pt-BR": "Perda de pacotes de vídeo",
-      "tr": "Video paket kaybı",
-      "he": "אובדן מנות וידאו"
     }
   },
   "desktop": {
@@ -16997,8 +16983,7 @@
       "游戏模式",
       "退出游戏模式",
       "按 Esc 退出游戏模式",
-      "无法捕获游戏鼠标",
-      "视频丢包率"
+      "无法捕获游戏鼠标"
     ],
     "android": [
       "实体按键替代",

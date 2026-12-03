@@ -676,7 +676,6 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"退出游戏模式", {"退出游戏模式", "Exit game mode", "Выйти из игрового режима", "退出遊戲模式", "ゲームモードを終了", "게임 모드 종료", "Spielmodus beenden", "Quitter le mode jeu", "Salir del modo de juego", "Sair do modo de jogo", "Oyun modundan çık", "יציאה ממצב משחק"}},
   {"按 Esc 退出游戏模式", {"按 Esc 退出游戏模式", "Press Esc to exit game mode", "Нажмите Esc, чтобы выйти из игрового режима", "按 Esc 退出遊戲模式", "Esc キーでゲームモードを終了", "Esc 키를 눌러 게임 모드 종료", "Drücke Esc, um den Spielmodus zu verlassen", "Appuyez sur Esc pour quitter le mode jeu", "Pulsa Esc para salir del modo de juego", "Pressione Esc para sair do modo de jogo", "Oyun modundan çıkmak için Esc tuşuna basın", "לחצו על Esc כדי לצאת ממצב משחק"}},
   {"无法捕获游戏鼠标", {"无法捕获游戏鼠标", "Could not capture the mouse for this game session", "Не удалось захватить мышь для игры", "無法擷取遊戲滑鼠", "ゲーム用マウスを取得できませんでした", "게임 마우스를 캡처할 수 없습니다", "Spielmaus konnte nicht erfasst werden", "Impossible de capturer la souris pour le jeu", "No se pudo capturar el ratón para el juego", "Não foi possível capturar o mouse para o jogo", "Oyun için fare yakalanamadı", "לא ניתן היה ללכוד את העכבר למשחק"}},
-  {"视频丢包率", {"视频丢包率", "Video packet loss", "Потери видеопакетов", "視訊封包遺失率", "映像パケットロス", "비디오 패킷 손실률", "Videopaketverlust", "Perte de paquets vidéo", "Pérdida de paquetes de vídeo", "Perda de pacotes de vídeo", "Video paket kaybı", "אובדן מנות וידאו"}},
 };
 
 struct NamedTranslation { const char* name; const char* literal; };
