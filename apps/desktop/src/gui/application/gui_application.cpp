@@ -1079,7 +1079,7 @@ struct GuiApplication::StreamView {
   WindowDragState drag;
   std::string endpoint;
   unsigned endpoint_window_number = 1;
-  ConfigCenter::StreamWindowSize normal_size{1280, 720};
+  ConfigCenter::StreamWindowState window_state{1280, 720};
   int position_attempts = 2;
 #if defined(__APPLE__)
   int chrome_attempts = 30;
@@ -1101,11 +1101,19 @@ struct GuiApplication::StreamView {
 
   void ObserveWindowState() {
     const auto& native = window->window();
+    if (position_attempts > 0) return;
+#if defined(__APPLE__)
+    window_state.fullscreen = ShouldRestoreStreamWindowFullscreen(native.appkit_view());
+    if (IsStreamWindowFullscreenTransitioning(native.appkit_view())) return;
+#endif
     const bool fullscreen = Fullscreen();
     const bool maximized = native.is_maximized();
     window->set_fullscreen_enabled(fullscreen);
     window->set_window_maximized(maximized);
-    if (position_attempts > 0 || !Visible() || fullscreen || maximized) return;
+#if !defined(__APPLE__)
+    window_state.fullscreen = fullscreen;
+#endif
+    if (!Visible() || window_state.fullscreen || maximized) return;
     const auto size = native.size();
     const float scale = native.scale_factor();
     if (!(scale > 0)) return;
@@ -1113,14 +1121,17 @@ struct GuiApplication::StreamView {
     // backing scales does not change the apparent size on the next connection.
     const int width = std::lround(size.width / scale);
     const int height = std::lround(size.height / scale);
-    if (width >= 640 && height >= 360) normal_size = {width, height};
+    if (width >= 640 && height >= 360) {
+      window_state.width = width;
+      window_state.height = height;
+    }
   }
 
-  void SaveSize(ConfigCenter& config) {
+  void SaveWindowState(ConfigCenter& config) {
     if (position_attempts > 0) return;  // The window closed before its first show.
     ObserveWindowState();
-    if (config.SetStreamWindowSize(session->device_preference_key_, normal_size) != 0)
-      LOG_WARN("Could not save control window size");
+    if (config.SetStreamWindowState(session->device_preference_key_, window_state) != 0)
+      LOG_WARN("Could not save control window state");
   }
 
   ~StreamView() {
@@ -4398,7 +4409,7 @@ void GuiApplication::SyncStreamWindows() {
     }
     if (ui_->gallery_control_id.empty() && controlled_remote_id_ == it->first)
       ReleaseControl();
-    it->second.SaveSize(*config_center_);
+    it->second.SaveWindowState(*config_center_);
     it = ui_->streams.erase(it);
   }
   for (const auto& [id, session] : open) {
@@ -4441,11 +4452,11 @@ void GuiApplication::InitializeStreamWindow(StreamView& view) {
     NotifyVideoFrameReady(*view.session);
   });
   view.session->SetVideoRenderer(view.renderer);
-  if (stream->get_custom_titlebar()) view.normal_size.height += kWaylandTitlebarLogicalHeight;
-  if (auto saved = config_center_->GetStreamWindowSize(view.session->device_preference_key_))
-    view.normal_size = *saved;
+  if (stream->get_custom_titlebar()) view.window_state.height += kWaylandTitlebarLogicalHeight;
+  if (auto saved = config_center_->GetStreamWindowState(view.session->device_preference_key_))
+    view.window_state = *saved;
   stream->window().set_size(slint::LogicalSize({
-      static_cast<float>(view.normal_size.width), static_cast<float>(view.normal_size.height)}));
+      static_cast<float>(view.window_state.width), static_cast<float>(view.window_state.height)}));
 }
 
 void GuiApplication::SyncStreamWindow(StreamView& view) {
@@ -4479,11 +4490,14 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
 #endif
   if (view.position_attempts > 0 && NativeWindowReady(stream->window())) {
     if (PositionWindowAtCenter(stream->window(), ui_->main->window(),
-            view.normal_size.width, view.normal_size.height))
+            view.window_state.width, view.window_state.height))
       --view.position_attempts;
     else
       view.position_attempts = 0;
-    if (view.position_attempts == 0) stream->show();
+    if (view.position_attempts == 0) {
+      stream->show();
+      if (view.window_state.fullscreen) stream->window().set_fullscreen(true);
+    }
   }
   const bool visible = view.Visible();
   if (view.presenter.EnsureAttached() || (visible && !view.was_visible)) {
@@ -8152,7 +8166,7 @@ void GuiApplication::Cleanup() {
   CloseAllRemoteSessions();
   WaitForSessionCleanup();
   devices_.DestroyAudioOutput();
-  for (auto& [_, view] : ui_->streams) view.SaveSize(*config_center_);
+  for (auto& [_, view] : ui_->streams) view.SaveWindowState(*config_center_);
   ui_->streams.clear();
 #if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
   if (ui_->tray) {

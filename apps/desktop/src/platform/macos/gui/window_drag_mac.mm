@@ -48,6 +48,7 @@ static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
 - (void)resetFullscreenKey:(NSNotification*)notification;
 - (void)installFullscreenShortcut:(std::function<bool()>)request forWindow:(NSWindow*)window;
 - (void)minimizeFullscreenWindow:(NSWindow*)window;
+- (BOOL)shouldRestoreFullscreen:(NSWindow*)window;
 - (CGFloat)videoInsetForContentSize:(NSSize)size inWindow:(NSWindow*)window;
 @end
 
@@ -63,6 +64,7 @@ static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
   // AppKit minimizes asynchronously after leaving the fullscreen Space.
   // Keep the request until the Dock restores this particular window.
   BOOL _minimizedFromFullscreen;
+  BOOL _enteringFullscreen;
   id _fullscreenKeyMonitor;
   crossdesk::MacFullscreenShortcut _fullscreenShortcut;
 }
@@ -226,6 +228,7 @@ static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
   if (_transitioning) return;
   _savedRedrawPolicy = content.layerContentsRedrawPolicy;
   _transitioning = YES;
+  _enteringFullscreen = [notification.name isEqualToString:NSWindowWillEnterFullScreenNotification];
   if (self.transitionChanged(true)) {
     // Metal follows the window through native constraints. Winit only needs
     // the final overlay size once the fullscreen controls become visible.
@@ -265,6 +268,12 @@ static void AnimateStreamWindowFrame(NSWindow* window, NSRect start,
   if (_transitioning || _minimizedFromFullscreen) return;
   _minimizedFromFullscreen = YES;
   [window toggleFullScreen:nil];
+}
+
+- (BOOL)shouldRestoreFullscreen:(NSWindow*)window {
+  if (_minimizedFromFullscreen) return YES;
+  if (_transitioning) return _enteringFullscreen;
+  return (window.styleMask & NSWindowStyleMaskFullScreen) != 0;
 }
 
 - (void)didDeminiaturize:(NSNotification*)notification {
@@ -645,6 +654,14 @@ bool PlaceMacStreamControlPointer(void* slint_view, float pixel_x, float pixel_y
 bool IsStreamWindowFullscreen(void *opaque_slint_view) {
   NSView *view = (__bridge NSView *)opaque_slint_view;
   return (view.window.styleMask & NSWindowStyleMaskFullScreen) != 0;
+}
+
+bool ShouldRestoreStreamWindowFullscreen(void* slint_view) {
+  NSWindow* window = ((__bridge NSView*)slint_view).window;
+  auto* delegate = (CrossDeskStreamTransitionDelegate*)
+      objc_getAssociatedObject(window, &stream_transition_key);
+  return delegate ? [delegate shouldRestoreFullscreen:window]
+                  : IsStreamWindowFullscreen(slint_view);
 }
 
 void MinimizeMacStreamWindow(void* slint_view) {
