@@ -3,7 +3,9 @@
 
 #include <slint-platform.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -124,5 +126,140 @@ int main() {
       }
     }
   }
-  std::cout << "Stream stats retained-buffer rendering passed.\n";
+  // A 4:3 source in the 16:9 window produces pillarboxes. Its physical
+  // resolution is double the decoded resolution in each dimension.
+  stream->set_has_frame(true);
+  stream->set_remote_cursor_active(true);
+  stream->set_remote_cursor_frame_width(1920);
+  stream->set_remote_cursor_frame_height(1440);
+  stream->set_remote_cursor_display_width(1920);
+  stream->set_remote_cursor_display_height(1440);
+  stream->set_remote_cursor_scale_factor(2.0f);
+  stream->set_remote_cursor_image_width(32);
+  stream->set_remote_cursor_image_height(32);
+  stream->set_remote_cursor_hotspot_x(12);
+  stream->set_remote_cursor_hotspot_y(8);
+  slint::SharedPixelBuffer<slint::Rgba8Pixel> cursor_pixels(32, 32);
+  for (auto& pixel : cursor_pixels) pixel = {255, 0, 0, 255};
+  stream->set_remote_cursor_image(slint::Image(std::move(cursor_pixels)));
+  stream->set_remote_cursor_use_bitmap(true);
+  const float scale = std::min(stream->get_video_area_width() / 3840,
+                               stream->get_video_area_height() / 2880);
+  const auto red = [&](int x, int y) {
+    const auto pixel = adapter.pixels[(int(top) + y) * 1280 + x];
+    return pixel.r == 255 && pixel.g == 0 && pixel.b == 0;
+  };
+  stream->window().dispatch_pointer_move_event(slint::LogicalPosition({640, top + 320}));
+  tick();
+  if (std::abs(stream->get_remote_cursor_draw_x() - (640 - 12 * scale)) > 0.01f ||
+      std::abs(stream->get_remote_cursor_draw_y() - (320 - 8 * scale)) > 0.01f ||
+      std::abs(stream->get_remote_cursor_draw_width() - 32 * scale) > 0.01f ||
+      !red(640, 320)) {
+    std::cerr << "Remote bitmap must align its hotspot with the pointer and scale with the display\n";
+    return 1;
+  }
+  stream->set_remote_cursor_display_width(0);
+  stream->set_remote_cursor_display_height(0);
+  tick();
+  if (std::abs(stream->get_remote_cursor_draw_width() - 32 * scale) > 0.01f) {
+    std::cerr << "Missing display metadata must retain the source bitmap scale\n";
+    return 1;
+  }
+  const slint::LogicalPosition first({640, top + 320});
+  const slint::LogicalPosition dragged({700, top + 350});
+  stream->window().dispatch_pointer_press_event(first, slint::PointerEventButton::Left);
+  stream->window().dispatch_pointer_move_event(dragged);
+  tick();
+  if (!red(700, 350) || red(640, 320)) {
+    std::cerr << "Remote bitmap must track the pointer throughout a captured drag\n";
+    return 1;
+  }
+  stream->window().dispatch_pointer_release_event(dragged, slint::PointerEventButton::Left);
+  stream->set_use_remote_cursor(false);
+  tick();
+  if (red(700, 350)) {
+    std::cerr << "Disabling the setting must clear the displayed bitmap immediately\n";
+    return 1;
+  }
+  stream->set_use_remote_cursor(true);
+  tick();
+  if (!red(700, 350)) {
+    std::cerr << "Re-enabling the setting must restore the bitmap without a pointer move\n";
+    return 1;
+  }
+  stream->set_remote_cursor_suppressed(true);
+  tick();
+  if (red(700, 350)) {
+    std::cerr << "An embedded/hidden remote cursor must suppress a cached bitmap\n";
+    return 1;
+  }
+  stream->set_remote_cursor_suppressed(false);
+  stream->window().dispatch_pointer_move_event(slint::LogicalPosition({60, top + 320}));
+  tick();
+  if (red(60, 320) || red(700, 350)) {
+    std::cerr << "Remote cursor must clear when the pointer leaves the contained frame\n";
+    return 1;
+  }
+  // Exercise native-mode arbitration with the same retained software buffer.
+  stream->set_native_cursor_supported(true);
+  stream->window().dispatch_pointer_move_event(dragged);
+  tick();
+  if (!stream->get_native_cursor_wants_bitmap() || red(700, 350)) {
+    std::cerr << "Normal remote control must request a native cursor without a software duplicate\n";
+    return 1;
+  }
+  stream->set_native_cursor_active(true);
+  stream->set_window_active(false);
+  tick();
+  if (stream->get_native_cursor_wants_bitmap() || stream->get_native_cursor_wants_transparent() ||
+      red(700, 350)) {
+    std::cerr << "Focus loss must release cursor ownership and clear the overlay\n";
+    return 1;
+  }
+  stream->set_native_cursor_active(false);
+  stream->set_window_active(true);
+  tick();
+  if (!stream->get_native_cursor_wants_bitmap() || red(700, 350)) {
+    std::cerr << "Returning to the video must reacquire only the native cursor\n";
+    return 1;
+  }
+
+  auto& adjusted = stream->global<crossdesk::ui::RemoteCursor>();
+  adjusted.set_adjusted_x(720);
+  adjusted.set_adjusted_y(350);
+  tick();
+  if (red(720, 350)) {
+    std::cerr << "Software cursor must wait for the transparent native cursor\n";
+    return 1;
+  }
+  stream->set_native_cursor_transparent(true);
+  tick();
+  if (stream->get_native_cursor_wants_bitmap() || !stream->get_native_cursor_wants_transparent() ||
+      !red(720, 350) || red(700, 350)) {
+    std::cerr << "Adjusted control needs one overlay at the virtual hotspot and a transparent local cursor\n";
+    return 1;
+  }
+  stream->set_native_cursor_active(true);
+  tick();
+  if (red(720, 350)) {
+    std::cerr << "A native bitmap and a software overlay must never be drawn together\n";
+    return 1;
+  }
+  stream->set_native_cursor_active(false);
+  adjusted.invoke_reset();
+  stream->set_native_cursor_transparent(false);
+  stream->set_remote_cursor_suppressed(true);
+  tick();
+  if (stream->get_native_cursor_wants_bitmap() || !stream->get_native_cursor_wants_transparent() ||
+      red(700, 350)) {
+    std::cerr << "An embedded cursor must request a transparent native cursor without an overlay\n";
+    return 1;
+  }
+  stream->window().dispatch_pointer_move_event(slint::LogicalPosition({60, top + 320}));
+  tick();
+  if (stream->get_native_cursor_wants_bitmap() || stream->get_native_cursor_wants_transparent()) {
+    std::cerr << "The video black bars must remain under system cursor control\n";
+    return 1;
+  }
+  std::cout << "Stream stats and cursor retained-buffer rendering passed.\n";
 }
