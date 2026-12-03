@@ -784,7 +784,6 @@ function setup_targets()
                 {rule = "utils.bin2c", nozeroend = true})
             add_files("apps/desktop/src/platform/macos/gui/runtime/*.mm",
                 "apps/desktop/src/platform/macos/gui/tray/*.mm",
-                "apps/desktop/src/platform/macos/gui/window_drag_mac.mm",
                 "apps/desktop/src/platform/macos/gui/metal_video_renderer.mm",
                 "apps/desktop/src/platform/macos/gui/video_frame_scheduler.mm",
                 "apps/desktop/src/platform/macos/gui/video_renderer_factory_metal.mm")
