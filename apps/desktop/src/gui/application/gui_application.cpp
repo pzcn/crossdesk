@@ -124,6 +124,12 @@ namespace {
 
 using namespace std::chrono_literals;
 
+#if defined(CROSSDESK_DESKTOP_UPDATE_CHECK)
+constexpr bool kDesktopUpdateCheckEnabled = CROSSDESK_DESKTOP_UPDATE_CHECK;
+#else
+constexpr bool kDesktopUpdateCheckEnabled = true;
+#endif
+
 bool SupportsControlHandCursor([[maybe_unused]] const slint::Window& window) {
 #if defined(_WIN32)
   return LoadCursorW(nullptr, IDC_HAND) != nullptr;
@@ -1709,7 +1715,8 @@ void GuiApplication::InitializeUi() {
 #endif
   const auto last_presented = config_center_->GetLastPresentedRelease();
   ui_->main->set_release_welcome_pending(
-      last_presented.empty() || IsNewerVersion(last_presented, CROSSDESK_VERSION));
+      kDesktopUpdateCheckEnabled &&
+      (last_presented.empty() || IsNewerVersion(last_presented, CROSSDESK_VERSION)));
 #if defined(__APPLE__)
   SetMacStreamImmersiveFullscreen(config_center_->IsMacosImmersiveFullscreenEnabled());
   ui_->video_scheduler.Start([this](double queued_ms) {
@@ -2531,10 +2538,13 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
       LOG_WARN("Could not persist the displayed release version");
     }
   });
-  main->on_check_for_updates([this] {
-    update_checker_->RequestCheck();
-    SyncMainWindow();
-  });
+  main->set_update_check_enabled(kDesktopUpdateCheckEnabled);
+  if constexpr (kDesktopUpdateCheckEnabled) {
+    main->on_check_for_updates([this] {
+      update_checker_->RequestCheck();
+      SyncMainWindow();
+    });
+  }
   main->on_connection_cancel([this] {
     const auto props = FindRemoteSession(ui_->connection_dialog_remote_id);
     if (!props) {
@@ -3495,6 +3505,7 @@ void GuiApplication::PollUpdateCheck() {
     }
   }
 #endif
+  if constexpr (!kDesktopUpdateCheckEnabled) return;
   // The first tick runs after show()/event-loop startup. Poll never waits for
   // networking and all application/model changes remain on this UI thread.
   if (!update_checker_->Poll() ||
