@@ -713,6 +713,8 @@ function setup_targets()
 
     target("gui")
         set_kind("object")
+        add_defines("CROSSDESK_DESKTOP_UPDATE_CHECK=" ..
+            (is_config("CROSSDESK_DESKTOP_UPDATE_CHECK", true) and "1" or "0"))
         add_rules("crossdesk.about_resources")
         set_languages("c++20")
         -- spdlog 1.14 bundles fmt 10, whose consteval parser is rejected by
