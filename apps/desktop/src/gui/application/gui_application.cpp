@@ -1088,6 +1088,7 @@ struct GuiApplication::StreamView {
   std::string endpoint;
   unsigned endpoint_window_number = 1;
   ConfigCenter::StreamWindowState window_state{1280, 720};
+  std::optional<std::chrono::steady_clock::time_point> fullscreen_request_deadline;
   int position_attempts = 2;
 #if defined(__APPLE__)
   int chrome_attempts = 30;
@@ -1099,7 +1100,7 @@ struct GuiApplication::StreamView {
     return window->window().is_visible() && !window->window().is_minimized();
   }
 
-  static std::pair<bool, bool> ApplyWindowState(const ui::StreamWindow& stream) {
+  static bool ApplyWindowState(const ui::StreamWindow& stream) {
     const auto& native = stream.window();
 #if defined(__APPLE__)
     const bool fullscreen = IsStreamWindowFullscreen(native.appkit_view());
@@ -1111,21 +1112,46 @@ struct GuiApplication::StreamView {
 #endif
     stream.set_fullscreen_enabled(fullscreen);
     stream.set_window_maximized(maximized);
-    return {fullscreen, maximized};
+    return maximized;
+  }
+
+  void SetFullscreen(bool fullscreen) {
+    // The native window can keep reporting its previous state until the next
+    // fullscreen notification or compositor configure event.
+    window_state.fullscreen = fullscreen;
+    fullscreen_request_deadline = std::chrono::steady_clock::now() + 1500ms;
+    window->set_fullscreen_enabled(fullscreen);
+    window->window().request_redraw();
+    window->window().set_fullscreen(fullscreen);
   }
 
   void ObserveWindowState() {
-    const auto& native = window->window();
     if (position_attempts > 0) return;
+    const auto& native = window->window();
+    const bool visible = Visible();
 #if defined(__APPLE__)
-    window_state.fullscreen = ShouldRestoreStreamWindowFullscreen(native.appkit_view());
+    const bool fullscreen = ShouldRestoreStreamWindowFullscreen(native.appkit_view());
+#else
+    // Some window managers clear the fullscreen flag while hidden or minimized.
+    if (!visible) return;
+    const bool fullscreen = native.is_fullscreen();
+#endif
+    if (fullscreen_request_deadline) {
+      bool request_acknowledged = fullscreen == window_state.fullscreen;
+#if defined(__linux__) && !defined(__OHOS__)
+      // Slint reports the requested value before Wayland confirms it.
+      if (native.wayland_surface()) request_acknowledged = false;
+#endif
+      if (!request_acknowledged && std::chrono::steady_clock::now() < *fullscreen_request_deadline)
+        return;
+      fullscreen_request_deadline.reset();
+    }
+    window_state.fullscreen = fullscreen;
+#if defined(__APPLE__)
     if (IsStreamWindowFullscreenTransitioning(native.appkit_view())) return;
 #endif
-    const auto [fullscreen, maximized] = ApplyWindowState(*window);
-#if !defined(__APPLE__)
-    window_state.fullscreen = fullscreen;
-#endif
-    if (!Visible() || fullscreen || window_state.fullscreen || maximized) return;
+    const bool maximized = ApplyWindowState(*window);
+    if (!visible || fullscreen || maximized) return;
     const auto size = native.size();
     const float scale = native.scale_factor();
     if (!(scale > 0)) return;
@@ -3039,16 +3065,11 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
         !view.session->net_traffic_stats_button_pressed_;
   });
   stream->on_toggle_fullscreen([this, &view] {
-    auto& stream = view.window;
 #if defined(__APPLE__)
-    if (IsStreamWindowFullscreenTransitioning(stream->window().appkit_view())) return;
+    if (IsStreamWindowFullscreenTransitioning(view.window->window().appkit_view())) return;
 #endif
     view.ObserveWindowState();
-    const bool enter_fullscreen = !stream->get_fullscreen_enabled();
-    stream->set_fullscreen_enabled(enter_fullscreen);
-    auto& window = stream->window();
-    window.request_redraw();
-    window.set_fullscreen(enter_fullscreen);
+    view.SetFullscreen(!view.window_state.fullscreen);
 #if defined(__APPLE__)
     NotifyVideoFrameReady(*view.session);
 #endif
@@ -4812,7 +4833,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
       view.position_attempts = 0;
     if (view.position_attempts == 0) {
       stream->show();
-      if (view.window_state.fullscreen) stream->window().set_fullscreen(true);
+      if (view.window_state.fullscreen) view.SetFullscreen(true);
     }
   }
   const bool visible = view.Visible();
