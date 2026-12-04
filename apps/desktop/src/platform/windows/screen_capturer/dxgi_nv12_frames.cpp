@@ -11,7 +11,7 @@
 namespace crossdesk {
 using Microsoft::WRL::ComPtr;
 
-bool IntelCaptureDemand::TryNative() {
+bool WmfCaptureDemand::TryNative() {
   if (encoders_.load()) return true;
   auto retry = retry_after_.load();
   if (!retry) return true;
