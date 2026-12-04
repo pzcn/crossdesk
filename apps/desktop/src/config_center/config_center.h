@@ -59,6 +59,10 @@ class ConfigCenter {
       return width == other.width && height == other.height && fullscreen == other.fullscreen;
     }
   };
+  struct StreamControlPosition {
+    bool docked_left;
+    int offset;
+  };
 
   // write config
   int SetLanguage(LANGUAGE language);
@@ -107,6 +111,7 @@ class ConfigCenter {
   int SetSwapMacosCtrlCmd(bool enabled);
   int SetInputSensitivity(const std::string& device, int mouse_percent, int wheel_percent);
   int SetStreamWindowState(const std::string& device, StreamWindowState state);
+  int SetStreamControlPosition(StreamControlPosition position);
   int SetPortableServicePromptSuppressed(bool suppressed);
   int SetLastPresentedRelease(const std::string& version);
   int SetFileTransferSavePath(const std::string& path);
@@ -158,6 +163,7 @@ class ConfigCenter {
   int GetMouseSensitivityPercent() const { return mouse_sensitivity_percent_.load(); }
   int GetWheelSensitivityPercent(const std::string& device) const;
   std::optional<StreamWindowState> GetStreamWindowState(const std::string& device) const;
+  StreamControlPosition GetStreamControlPosition() const;
   bool IsPortableServicePromptSuppressed() const;
   std::string GetLastPresentedRelease() const;
   std::string GetFileTransferSavePath() const;
