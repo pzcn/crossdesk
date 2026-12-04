@@ -2595,6 +2595,12 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   stream->on_place_control_pointer([&view](float x, float y) {
     return PlaceStreamControlPointer(view.window->window(), x, y);
   });
+  const auto control_position = config_center_->GetStreamControlPosition();
+  stream->set_control_docked_left(control_position.docked_left);
+  stream->set_control_pos_y(static_cast<float>(control_position.offset));
+  stream->on_save_control_position([this](bool docked_left, float offset) {
+    config_center_->SetStreamControlPosition({docked_left, static_cast<int>(std::lround(offset))});
+  });
   stream->set_clipboard_enabled(config_center_->IsClipboardSyncEnabled());
   stream->on_toggle_clipboard([this, &view] {
     if (!SaveClipboardSyncSetting(!config_center_->IsClipboardSyncEnabled()))

@@ -57,6 +57,14 @@ int main() {
   std::vector<crossdesk::ui::NetworkStatsRow> stats(4);
   unsigned samples = 0;
   bool stats_visible = false;
+  int position_saves = 0;
+  bool saved_left = true;
+  float saved_offset = 0;
+  stream->on_save_control_position([&](bool docked_left, float offset) {
+    ++position_saves;
+    saved_left = docked_left;
+    saved_offset = offset;
+  });
   stream->on_toggle_stats([&] { stats_visible = !stats_visible; });
   // Synchronize inside a Slint timer, exactly as GuiApplication does. Updating
   // before update_timers_and_animations would use the previous animation tick.
@@ -85,6 +93,10 @@ int main() {
   stream->window().dispatch_pointer_move_event(logo);
   stream->window().dispatch_pointer_press_event(logo, slint::PointerEventButton::Left);
   stream->window().dispatch_pointer_release_event(logo, slint::PointerEventButton::Left);
+  if (position_saves != 0) {
+    std::cerr << "Opening the toolbar must not save its position\n";
+    return 1;
+  }
   settle(20);
   for (bool dock_right : {false, true}) {
     if (dock_right) {
@@ -178,6 +190,35 @@ int main() {
   tick();
   if (red(60, 320) || red(700, 350)) {
     std::cerr << "Remote cursor must clear when the pointer leaves the contained frame\n";
+    return 1;
+  }
+  stream->invoke_begin_control_drag(1270, 20);
+  stream->invoke_move_control_drag(1270, 520);
+  stream->invoke_end_control_drag();
+  if (position_saves != 2 || saved_left || saved_offset != 500) {
+    std::cerr << "Releasing a drag must save the docked edge and vertical offset\n";
+    return 1;
+  }
+  stream->invoke_begin_control_drag(1270, 520);
+  stream->invoke_move_control_drag(20, 220);
+  stream->invoke_reset_input_state();
+  if (position_saves != 2 || stream->get_control_docked_left() ||
+      stream->get_control_pos_y() != saved_offset) {
+    std::cerr << "Cancelling a drag must preserve the previous position\n";
+    return 1;
+  }
+
+  auto reopened = crossdesk::ui::StreamWindow::create();
+  reopened->set_control_docked_left(saved_left);
+  reopened->set_control_pos_y(saved_offset);
+  reopened->window().dispatch_resize_event(slint::LogicalSize({1280, 360}));
+  if (!reopened->invoke_is_local_control_area(1270, reopened->get_video_area_height() - 10)) {
+    std::cerr << "The saved button position must be visible in a shorter window\n";
+    return 1;
+  }
+  reopened->window().dispatch_resize_event(slint::LogicalSize({1280, 720}));
+  if (!reopened->invoke_is_local_control_area(1270, saved_offset + 10)) {
+    std::cerr << "Resizing back must restore the saved button offset\n";
     return 1;
   }
   std::cout << "Stream stats and cursor retained-buffer rendering passed.\n";
