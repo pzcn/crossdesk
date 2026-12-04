@@ -95,6 +95,7 @@ class ConfigCenter {
   int SetTrustedDevicesOnly(bool enabled);
   int SetSaveRemotePreviews(bool enabled);
   int SetPauseVideoWhenMinimized(bool enabled);
+  int SetUseRemoteCursor(bool enabled);
   int SetClipboardSyncEnabled(bool enabled);
   int SetDeviceClipboardSyncEnabled(const std::string& device, bool enabled);
   int SetSwapMacosCtrlCmd(bool enabled);
@@ -144,6 +145,7 @@ class ConfigCenter {
   bool IsTrustedDevicesOnly() const;
   bool IsSaveRemotePreviews() const;
   bool IsPauseVideoWhenMinimized() const;
+  bool UseRemoteCursor() const { return use_remote_cursor_.load(); }
   bool IsClipboardSyncEnabled() const { return clipboard_sync_enabled_.load(); }
   bool IsDeviceClipboardSyncEnabled(const std::string& device) const;
   bool IsSwapMacosCtrlCmd() const { return swap_macos_ctrl_cmd_.load(); }
@@ -206,6 +208,7 @@ class ConfigCenter {
   std::atomic<bool> trusted_devices_only_{false};
   std::atomic<bool> save_remote_previews_{true};
   std::atomic<bool> pause_video_when_minimized_{true};
+  std::atomic<bool> use_remote_cursor_{true};
   std::atomic<bool> clipboard_sync_enabled_{true};
   std::atomic<bool> swap_macos_ctrl_cmd_{false};
   std::atomic<int> mouse_sensitivity_percent_{100};
