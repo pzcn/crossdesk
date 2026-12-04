@@ -4666,8 +4666,8 @@ void GuiApplication::SyncStreamCursor(StreamView& view) {
         props->control_mouse_ && props->remote_cursor_state_received_) {
       const auto& state = props->remote_cursor_state_;
       active = use_remote_cursor;
-      suppressed = CursorPresentation::SuppressCursor(state, use_remote_cursor);
       if (active) shape = props->cursor_presentation_.Resolve(SDL_GetTicks(), platform);
+      suppressed = CursorPresentation::SuppressCursor(state, shape);
       if (active && !suppressed && state.visible &&
           (state.render_mode == CursorRenderMode::separate ||
            state.render_mode == CursorRenderMode::legacy)) {
