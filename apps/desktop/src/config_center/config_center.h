@@ -61,7 +61,7 @@ class ConfigCenter {
   };
   struct StreamControlPosition {
     bool docked_left;
-    int offset;
+    int offset;  // -1 when the user has never saved a position.
   };
 
   // write config

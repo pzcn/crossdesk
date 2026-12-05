@@ -361,5 +361,42 @@ int main() {
     std::cerr << "Resizing back must restore the saved button offset\n";
     return 1;
   }
+
+  auto immersive = crossdesk::ui::StreamWindow::create();
+  immersive->set_fullscreen_enabled(true);
+  immersive->set_immersive_fullscreen(true);
+  immersive->window().dispatch_resize_event(slint::LogicalSize({1280, 720}));
+  if (!immersive->invoke_is_local_control_area(10, immersive->get_video_area_height() - 10)) {
+    std::cerr << "Immersive fullscreen must initially dock at the bottom\n";
+    return 1;
+  }
+  immersive->set_control_pos_y(0);
+  if (!immersive->invoke_is_local_control_area(10, 48)) {
+    std::cerr << "A saved zero offset must clamp to the immersive top margin\n";
+    return 1;
+  }
+  immersive->set_control_docked_left(saved_left);
+  immersive->set_control_pos_y(saved_offset);
+  if (!immersive->invoke_is_local_control_area(1270, saved_offset + 10)) {
+    std::cerr << "A reopened immersive window must restore the saved button position\n";
+    return 1;
+  }
+  immersive->on_save_control_position([&](bool docked_left, float offset) {
+    ++position_saves;
+    saved_left = docked_left;
+    saved_offset = offset;
+  });
+  immersive->invoke_begin_control_drag(1270, 510);
+  immersive->invoke_move_control_drag(1270, 250);
+  immersive->invoke_end_control_drag();
+  if (position_saves != 3 || saved_left || saved_offset != 240) {
+    std::cerr << "An immersive drag must save the released offset\n";
+    return 1;
+  }
+  immersive->set_immersive_fullscreen(false);
+  if (!immersive->invoke_is_local_control_area(1270, saved_offset + 10)) {
+    std::cerr << "Leaving immersive fullscreen must keep the dragged position\n";
+    return 1;
+  }
   std::cout << "Stream stats and cursor retained-buffer rendering passed.\n";
 }

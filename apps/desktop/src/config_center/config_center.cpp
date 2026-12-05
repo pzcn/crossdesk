@@ -990,9 +990,9 @@ int ConfigCenter::SetStreamWindowState(const std::string& device, StreamWindowSt
 }
 
 ConfigCenter::StreamControlPosition ConfigCenter::GetStreamControlPosition() const {
-  const long offset = ini_->GetLongValue(section_, "stream_control_offset", 0);
+  const long offset = ini_->GetLongValue(section_, "stream_control_offset", -1);
   return {ini_->GetBoolValue(section_, "stream_control_docked_left", true),
-          offset >= 0 && offset <= 32768 ? static_cast<int>(offset) : 0};
+          offset >= 0 && offset <= 32768 ? static_cast<int>(offset) : -1};
 }
 
 int ConfigCenter::SetStreamControlPosition(StreamControlPosition position) {

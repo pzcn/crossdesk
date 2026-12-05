@@ -877,11 +877,11 @@ export component StreamWindow inherits Window {
     private property <length> control-drag-start-x: 0px;
     private property <length> control-drag-start-y: 0px;
     in-out property <bool> control-docked-left: true;
-    in-out property <length> control-pos-y: 0px;
+    // A negative offset selects the default position for the current mode.
+    in-out property <length> control-pos-y: -1px;
     private property <bool> control-dragging: false;
     private property <length> control-drag-x: 0px;
     // In immersive mode the session controls start at the bottom edge.
-    private property <length> immersive-control-pos-y: -1px;
     private property <length> control-drag-y: 0px;
     private property <length> control-press-x: 0px;
     private property <length> control-press-y: 0px;
@@ -1182,8 +1182,7 @@ export component StreamWindow inherits Window {
     end-control-drag() => {
         if root.control-dragging {
             root.control-docked-left = root.control-drag-x + control.width / 2 < video.width / 2;
-            if root.immersive-fullscreen { root.immersive-control-pos-y = control.y; }
-            else { root.control-pos-y = control.y; }
+            root.control-pos-y = control.y;
             root.control-dragging = false;
             root.save-control-position(root.control-docked-left, root.control-pos-y);
         }
@@ -1519,9 +1518,8 @@ export component StreamWindow inherits Window {
                     : root.control-docked-left ? -root.control-edge-offset : parent.width - self.width + root.control-edge-offset;
                 private property <length> max-y: max(0px, parent.height - self.height);
                 private property <length> min-y: root.immersive-fullscreen ? min(self.height, self.max-y) : 0px;
-                private property <length> resting-y: root.immersive-fullscreen
-                    ? (root.immersive-control-pos-y < 0px ? self.max-y : root.immersive-control-pos-y)
-                    : root.control-pos-y;
+                private property <length> resting-y: root.control-pos-y >= 0px
+                    ? root.control-pos-y : root.immersive-fullscreen ? self.max-y : 0px;
                 y: clamp(root.control-dragging ? root.control-drag-y : self.resting-y, self.min-y, self.max-y);
                 width: root.control-visual-expanded
                     ? min(80px + 8 * root.control-button-step + root.control-shortcut-width
