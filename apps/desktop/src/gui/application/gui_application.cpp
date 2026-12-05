@@ -126,6 +126,12 @@ namespace {
 
 using namespace std::chrono_literals;
 
+#if defined(CROSSDESK_DESKTOP_UPDATE_CHECK)
+constexpr bool kDesktopUpdateCheckEnabled = CROSSDESK_DESKTOP_UPDATE_CHECK;
+#else
+constexpr bool kDesktopUpdateCheckEnabled = true;
+#endif
+
 bool SupportsControlHandCursor([[maybe_unused]] const slint::Window& window) {
 #if defined(_WIN32)
   return LoadCursorW(nullptr, IDC_HAND) != nullptr;
@@ -1164,7 +1170,8 @@ struct GuiApplication::StreamView {
   PointerMotion sensitivity_motion;
   std::string endpoint;
   unsigned endpoint_window_number = 1;
-  ConfigCenter::StreamWindowSize normal_size{1280, 720};
+  ConfigCenter::StreamWindowState window_state{1280, 720};
+  std::optional<std::chrono::steady_clock::time_point> fullscreen_request_deadline;
   int position_attempts = 2;
 #if defined(_WIN32)
   WindowsStreamFullscreen windows_fullscreen;
@@ -1179,25 +1186,71 @@ struct GuiApplication::StreamView {
     return window->window().is_visible() && !window->window().is_minimized();
   }
 
-  bool Fullscreen() const {
+  static bool ApplyWindowState(const ui::StreamWindow& stream) {
+    const auto& native = stream.window();
 #if defined(__APPLE__)
-    return IsStreamWindowFullscreen(window->window().appkit_view());
+    const bool fullscreen = IsStreamWindowFullscreen(native.appkit_view());
+    const bool maximized = !fullscreen && native.is_maximized();
+    stream.set_immersive_fullscreen(fullscreen && IsMacStreamImmersiveFullscreen(native.appkit_view()));
 #else
-    return window->window().is_fullscreen();
+    const bool fullscreen = native.is_fullscreen();
+    const bool maximized = native.is_maximized();
+#endif
+    stream.set_fullscreen_enabled(fullscreen);
+    stream.set_window_maximized(maximized);
+    return maximized;
+  }
+
+  void SetFullscreen(bool fullscreen) {
+    // The native window can keep reporting its previous state until the next
+    // fullscreen notification or compositor configure event.
+    window_state.fullscreen = fullscreen;
+    fullscreen_request_deadline = std::chrono::steady_clock::now() + 1500ms;
+    window->set_fullscreen_enabled(fullscreen);
+    auto& native = window->window();
+    native.request_redraw();
+#if defined(_WIN32)
+    if (!fullscreen)
+      window->set_fullscreen_top_padding(windows_fullscreen.Update(native.win32_hwnd(), false));
+#endif
+    native.set_fullscreen(fullscreen);
+#if defined(_WIN32)
+    if (fullscreen)
+      window->set_fullscreen_top_padding(windows_fullscreen.Update(native.win32_hwnd(), true));
 #endif
   }
 
   void ObserveWindowState() {
+    if (position_attempts > 0) return;
     const auto& native = window->window();
-    const bool fullscreen = Fullscreen();
-    const bool maximized = native.is_maximized();
+    const bool visible = Visible();
+#if defined(__APPLE__)
+    const bool fullscreen = ShouldRestoreStreamWindowFullscreen(native.appkit_view());
+#else
+    // Some window managers clear the fullscreen flag while hidden or minimized.
+    if (!visible) return;
+    const bool fullscreen = native.is_fullscreen();
+#endif
+    if (fullscreen_request_deadline) {
+      bool request_acknowledged = fullscreen == window_state.fullscreen;
+#if defined(__linux__) && !defined(__OHOS__)
+      // Slint reports the requested value before Wayland confirms it.
+      if (native.wayland_surface()) request_acknowledged = false;
+#endif
+      if (!request_acknowledged && std::chrono::steady_clock::now() < *fullscreen_request_deadline)
+        return;
+      fullscreen_request_deadline.reset();
+    }
+    window_state.fullscreen = fullscreen;
+#if defined(__APPLE__)
+    if (IsStreamWindowFullscreenTransitioning(native.appkit_view())) return;
+#endif
 #if defined(_WIN32)
     window->set_fullscreen_top_padding(
         windows_fullscreen.Update(native.win32_hwnd(), fullscreen));
 #endif
-    window->set_fullscreen_enabled(fullscreen);
-    window->set_window_maximized(maximized);
-    if (position_attempts > 0 || !Visible() || fullscreen || maximized) return;
+    const bool maximized = ApplyWindowState(*window);
+    if (!visible || fullscreen || maximized) return;
     const auto size = native.size();
     const float scale = native.scale_factor();
     if (!(scale > 0)) return;
@@ -1205,14 +1258,17 @@ struct GuiApplication::StreamView {
     // backing scales does not change the apparent size on the next connection.
     const int width = std::lround(size.width / scale);
     const int height = std::lround(size.height / scale);
-    if (width >= 640 && height >= 360) normal_size = {width, height};
+    if (width >= 640 && height >= 360) {
+      window_state.width = width;
+      window_state.height = height;
+    }
   }
 
-  void SaveSize(ConfigCenter& config) {
+  void SaveWindowState(ConfigCenter& config) {
     if (position_attempts > 0) return;  // The window closed before its first show.
     ObserveWindowState();
-    if (config.SetStreamWindowSize(session->device_preference_key_, normal_size) != 0)
-      LOG_WARN("Could not save control window size");
+    if (config.SetStreamWindowState(session->device_preference_key_, window_state) != 0)
+      LOG_WARN("Could not save control window state");
   }
 
   void UpdateNativeCursorWindow() {
@@ -1808,8 +1864,10 @@ void GuiApplication::InitializeUi() {
 #endif
   const auto last_presented = config_center_->GetLastPresentedRelease();
   ui_->main->set_release_welcome_pending(
-      last_presented.empty() || IsNewerVersion(last_presented, CROSSDESK_VERSION));
+      kDesktopUpdateCheckEnabled &&
+      (last_presented.empty() || IsNewerVersion(last_presented, CROSSDESK_VERSION)));
 #if defined(__APPLE__)
+  SetMacStreamImmersiveFullscreen(config_center_->IsMacosImmersiveFullscreenEnabled());
   ui_->video_scheduler.Start([this](double queued_ms) {
     for (auto& [_, view] : ui_->streams)
       if (view.Visible() && view.session->frame_dirty_)
@@ -2084,6 +2142,8 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
 #ifdef __APPLE__
   main->set_auto_virtual_display_available(true);
   main->set_auto_virtual_display(config_center_->IsAutoVirtualDisplay());
+  main->set_immersive_fullscreen_available(true);
+  main->set_immersive_fullscreen(config_center_->IsMacosImmersiveFullscreenEnabled());
 #endif
   main->set_swap_macos_ctrl_cmd_available(MacosModifierSwap::kSupported);
   main->set_swap_macos_ctrl_cmd(config_center_->IsSwapMacosCtrlCmd());
@@ -2627,10 +2687,13 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
       LOG_WARN("Could not persist the displayed release version");
     }
   });
-  main->on_check_for_updates([this] {
-    update_checker_->RequestCheck();
-    SyncMainWindow();
-  });
+  main->set_update_check_enabled(kDesktopUpdateCheckEnabled);
+  if constexpr (kDesktopUpdateCheckEnabled) {
+    main->on_check_for_updates([this] {
+      update_checker_->RequestCheck();
+      SyncMainWindow();
+    });
+  }
   main->on_connection_cancel([this] {
     const auto props = FindRemoteSession(ui_->connection_dialog_remote_id);
     if (!props) {
@@ -2832,6 +2895,12 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
   });
   stream->set_clipboard_globally_enabled(config_center_->IsClipboardSyncEnabled());
   stream->set_clipboard_enabled(view.session->clipboard_sync_enabled_.load());
+  const auto control_position = config_center_->GetStreamControlPosition();
+  stream->set_control_docked_left(control_position.docked_left);
+  stream->set_control_pos_y(static_cast<float>(control_position.offset));
+  stream->on_save_control_position([this](bool docked_left, float offset) {
+    config_center_->SetStreamControlPosition({docked_left, static_cast<int>(std::lround(offset))});
+  });
   stream->on_toggle_clipboard([this, &view] {
     if (view.session->view_only_ || !config_center_->IsClipboardSyncEnabled()) return;
     const auto& device = view.session->device_preference_key_;
@@ -3174,23 +3243,13 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
         !view.session->net_traffic_stats_button_pressed_;
   });
   stream->on_toggle_fullscreen([this, &view] {
+#if defined(__APPLE__)
+    if (IsStreamWindowFullscreenTransitioning(view.window->window().appkit_view())) return;
+#endif
     EndSensitivityCapture(view);
     view.sensitivity_capture = StreamView::SensitivityCapture::Ready;
-    auto& stream = view.window;
     view.ObserveWindowState();
-    const bool enter_fullscreen = !stream->get_fullscreen_enabled();
-    stream->set_fullscreen_enabled(enter_fullscreen);
-    auto& window = stream->window();
-    window.request_redraw();
-#if defined(_WIN32)
-    if (!enter_fullscreen)
-      stream->set_fullscreen_top_padding(view.windows_fullscreen.Update(window.win32_hwnd(), false));
-#endif
-    window.set_fullscreen(enter_fullscreen);
-#if defined(_WIN32)
-    if (enter_fullscreen)
-      stream->set_fullscreen_top_padding(view.windows_fullscreen.Update(window.win32_hwnd(), true));
-#endif
+    view.SetFullscreen(!view.window_state.fullscreen);
 #if defined(__APPLE__)
     NotifyVideoFrameReady(*view.session);
 #endif
@@ -3625,6 +3684,7 @@ void GuiApplication::PollUpdateCheck() {
     }
   }
 #endif
+  if constexpr (!kDesktopUpdateCheckEnabled) return;
   // The first tick runs after show()/event-loop startup. Poll never waits for
   // networking and all application/model changes remain on this UI thread.
   if (!update_checker_->Poll() ||
@@ -4877,7 +4937,7 @@ void GuiApplication::SyncStreamWindows() {
     }
     if (ui_->gallery_control_id.empty() && controlled_remote_id_ == it->first)
       ReleaseControl();
-    it->second.SaveSize(*config_center_);
+    it->second.SaveWindowState(*config_center_);
     it = ui_->streams.erase(it);
   }
   for (const auto& [id, session] : open) {
@@ -4934,11 +4994,11 @@ void GuiApplication::InitializeStreamWindow(StreamView& view) {
     NotifyVideoFrameReady(*view.session);
   });
   view.session->SetVideoRenderer(view.renderer);
-  if (stream->get_custom_titlebar()) view.normal_size.height += kWaylandTitlebarLogicalHeight;
-  if (auto saved = config_center_->GetStreamWindowSize(view.session->device_preference_key_))
-    view.normal_size = *saved;
+  if (stream->get_custom_titlebar()) view.window_state.height += kWaylandTitlebarLogicalHeight;
+  if (auto saved = config_center_->GetStreamWindowState(view.session->device_preference_key_))
+    view.window_state = *saved;
   stream->window().set_size(slint::LogicalSize({
-      static_cast<float>(view.normal_size.width), static_cast<float>(view.normal_size.height)}));
+      static_cast<float>(view.window_state.width), static_cast<float>(view.window_state.height)}));
 }
 
 void GuiApplication::SyncStreamWindow(StreamView& view) {
@@ -4954,9 +5014,13 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
 #elif defined(__APPLE__)
   if (view.chrome_attempts > 0) {
     if (ConfigureStreamWindowLiveResize(stream->window().appkit_view(),
-            [weak = slint::ComponentWeakHandle(stream)](bool active) {
+            [weak = slint::ComponentWeakHandle(stream), session = std::weak_ptr(props)](bool active) {
               if (auto handle = weak.lock()) {
                 (*handle)->set_fullscreen_transitioning(active);
+                if (!active) {
+                  StreamView::ApplyWindowState(**handle);
+                  if (auto props = session.lock()) props->frame_dirty_.store(true);
+                }
                 return (*handle)->get_native_video_enabled();
               }
               return false;
@@ -4972,11 +5036,14 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
 #endif
   if (view.position_attempts > 0 && NativeWindowReady(stream->window())) {
     if (PositionWindowAtCenter(stream->window(), ui_->main->window(),
-            view.normal_size.width, view.normal_size.height))
+            view.window_state.width, view.window_state.height))
       --view.position_attempts;
     else
       view.position_attempts = 0;
-    if (view.position_attempts == 0) stream->show();
+    if (view.position_attempts == 0) {
+      stream->show();
+      if (view.window_state.fullscreen) view.SetFullscreen(true);
+    }
   }
   const bool visible = view.Visible();
   if (view.presenter.EnsureAttached() || (visible && !view.was_visible)) {
@@ -6274,6 +6341,16 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
     main->set_settings_save_error(UiText(
         localization::Literal("保存失败，请重试", localization_language_index_)));
     return false;
+  }
+  const bool immersive = main->get_immersive_fullscreen();
+  if (immersive != config_center_->IsMacosImmersiveFullscreenEnabled()) {
+    if (config_center_->SetMacosImmersiveFullscreen(immersive) != 0) {
+      if (wall_changed) previous_wall.Save(shared_wall_path);
+      main->set_settings_save_error(UiText(localization::Literal("保存失败，请重试", localization_language_index_)));
+      return false;
+    }
+    SetMacStreamImmersiveFullscreen(immersive);
+    ui_->Window(!gallery_window)->set_immersive_fullscreen(immersive);
   }
 #endif
   if (!SaveClipboardSyncSetting(main->get_clipboard_sync_enabled())) {
@@ -8958,7 +9035,7 @@ void GuiApplication::Cleanup() {
   CloseAllRemoteSessions();
   WaitForSessionCleanup();
   devices_.DestroyAudioOutput();
-  for (auto& [_, view] : ui_->streams) view.SaveSize(*config_center_);
+  for (auto& [_, view] : ui_->streams) view.SaveWindowState(*config_center_);
   ui_->streams.clear();
 #if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
   if (ui_->tray) {

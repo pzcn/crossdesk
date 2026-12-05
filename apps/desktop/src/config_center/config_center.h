@@ -51,12 +51,17 @@ class ConfigCenter {
                         LoadMode mode = LoadMode::RepairFile);
   ~ConfigCenter();
 
-  struct StreamWindowSize {
+  struct StreamWindowState {
     int width;
     int height;
-    bool operator==(const StreamWindowSize& other) const {
-      return width == other.width && height == other.height;
+    bool fullscreen = false;
+    bool operator==(const StreamWindowState& other) const {
+      return width == other.width && height == other.height && fullscreen == other.fullscreen;
     }
+  };
+  struct StreamControlPosition {
+    bool docked_left;
+    int offset;  // -1 when the user has never saved a position.
   };
 
   // write config
@@ -91,6 +96,8 @@ class ConfigCenter {
 #ifdef __APPLE__
   int SetAutoVirtualDisplay(bool enabled);
   bool IsAutoVirtualDisplay() const { return auto_virtual_display_.load(); }
+  int SetMacosImmersiveFullscreen(bool enabled);
+  bool IsMacosImmersiveFullscreenEnabled() const { return macos_immersive_fullscreen_.load(); }
 #endif
   int SetMuteLocalAudio(bool enabled);
   bool IsMuteLocalAudio() const { return mute_local_audio_.load(); }
@@ -103,7 +110,8 @@ class ConfigCenter {
   int SetDeviceClipboardSyncEnabled(const std::string& device, bool enabled);
   int SetSwapMacosCtrlCmd(bool enabled);
   int SetInputSensitivity(const std::string& device, int mouse_percent, int wheel_percent);
-  int SetStreamWindowSize(const std::string& device, StreamWindowSize size);
+  int SetStreamWindowState(const std::string& device, StreamWindowState state);
+  int SetStreamControlPosition(StreamControlPosition position);
   int SetPortableServicePromptSuppressed(bool suppressed);
   int SetLastPresentedRelease(const std::string& version);
   int SetFileTransferSavePath(const std::string& path);
@@ -154,7 +162,8 @@ class ConfigCenter {
   bool IsSwapMacosCtrlCmd() const { return swap_macos_ctrl_cmd_.load(); }
   int GetMouseSensitivityPercent() const { return mouse_sensitivity_percent_.load(); }
   int GetWheelSensitivityPercent(const std::string& device) const;
-  std::optional<StreamWindowSize> GetStreamWindowSize(const std::string& device) const;
+  std::optional<StreamWindowState> GetStreamWindowState(const std::string& device) const;
+  StreamControlPosition GetStreamControlPosition() const;
   bool IsPortableServicePromptSuppressed() const;
   std::string GetLastPresentedRelease() const;
   std::string GetFileTransferSavePath() const;
@@ -204,6 +213,7 @@ class ConfigCenter {
   std::atomic<PrivacyScreenMode> privacy_screen_mode_{kDefaultPrivacyScreenMode};
 #ifdef __APPLE__
   std::atomic<bool> auto_virtual_display_{true};
+  std::atomic<bool> macos_immersive_fullscreen_{true};
 #endif
   std::atomic<bool> mute_local_audio_{false};
   std::atomic<bool> lock_on_disconnect_{false};

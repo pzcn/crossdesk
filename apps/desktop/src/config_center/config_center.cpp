@@ -37,7 +37,7 @@ struct ConfigCenter::IniStorage : CSimpleIniA {
   SlintBackendPreference slint_backend = SlintBackendPreference::automatic;
   std::vector<StartingBitrateCorrection> invalid_start_bitrates;
   std::set<std::string> clipboard_disabled_devices;
-  nlohmann::json stream_window_sizes = nlohmann::json::object();
+  nlohmann::json stream_window_states = nlohmann::json::object();
 };
 
 namespace {
@@ -261,6 +261,7 @@ int ConfigCenter::Load(LoadMode mode) {
       ini_->GetBoolValue(section_, "privacy_local_unlock_allowed", true));
 #ifdef __APPLE__
   auto_virtual_display_.store(ini_->GetBoolValue(section_, "auto_virtual_display", true));
+  macos_immersive_fullscreen_.store(ini_->GetBoolValue(section_, "macos_immersive_fullscreen", true));
 #endif
   // Older versions allowed both switches to be set. Display-off took precedence.
   // Preserve the saved mode even if it is unavailable on this architecture.
@@ -308,9 +309,10 @@ int ConfigCenter::Load(LoadMode mode) {
         device_wheel_sensitivity_.emplace(device, value.get<int>());
     }
   }
-  auto sizes = nlohmann::json::parse(
+  auto window_states = nlohmann::json::parse(
       ini_->GetValue(section_, "device_stream_window_sizes", "{}"), nullptr, false);
-  ini_->stream_window_sizes = sizes.is_object() ? std::move(sizes) : nlohmann::json::object();
+  ini_->stream_window_states = window_states.is_object() ? std::move(window_states)
+                                                        : nlohmann::json::object();
   portable_service_prompt_suppressed_ =
       ini_->GetBoolValue(section_, "portable_service_prompt_suppressed",
                         portable_service_prompt_suppressed_);
@@ -424,6 +426,7 @@ int ConfigCenter::Save() {
                     privacy_local_unlock_allowed_.load());
 #ifdef __APPLE__
   ini_->SetBoolValue(section_, "auto_virtual_display", auto_virtual_display_.load());
+  ini_->SetBoolValue(section_, "macos_immersive_fullscreen", macos_immersive_fullscreen_.load());
 #endif
   const auto privacy_mode = GetPrivacyScreenMode();
   ini_->SetBoolValue(section_, "privacy_black_screen", privacy_mode == PrivacyScreenMode::black);
@@ -828,6 +831,13 @@ int ConfigCenter::SetAutoVirtualDisplay(bool enabled) {
   auto_virtual_display_.store(enabled);
   return 0;
 }
+
+int ConfigCenter::SetMacosImmersiveFullscreen(bool enabled) {
+  if (macos_immersive_fullscreen_.load() == enabled) return 0;
+  if (StoreValues({{"macos_immersive_fullscreen", enabled ? "true" : "false"}}) != 0) return -1;
+  macos_immersive_fullscreen_.store(enabled);
+  return 0;
+}
 #endif
 
 int ConfigCenter::SetPrivacyScreenMode(PrivacyScreenMode mode) {
@@ -953,27 +963,44 @@ int ConfigCenter::SetInputSensitivity(const std::string& device,
   return 0;
 }
 
-std::optional<ConfigCenter::StreamWindowSize> ConfigCenter::GetStreamWindowSize(
+std::optional<ConfigCenter::StreamWindowState> ConfigCenter::GetStreamWindowState(
     const std::string& device) const {
-  const auto& sizes = ini_->stream_window_sizes;
-  const auto it = sizes.find(device);
-  if (it == sizes.end() || !it->is_array() || it->size() != 2 ||
+  const auto& states = ini_->stream_window_states;
+  const auto it = states.find(device);
+  if (it == states.end() || !it->is_array() || (it->size() != 2 && it->size() != 3) ||
       !(*it)[0].is_number_integer() || !(*it)[1].is_number_integer())
     return std::nullopt;
   const auto width = (*it)[0].get<std::int64_t>();
   const auto height = (*it)[1].get<std::int64_t>();
   if (!ValidStreamWindowSize(width, height)) return std::nullopt;
-  return StreamWindowSize{static_cast<int>(width), static_cast<int>(height)};
+  // Existing entries contain only the normal window dimensions.
+  const bool fullscreen = it->size() == 3 && (*it)[2].is_boolean() && (*it)[2].get<bool>();
+  return StreamWindowState{static_cast<int>(width), static_cast<int>(height), fullscreen};
 }
 
-int ConfigCenter::SetStreamWindowSize(const std::string& device, StreamWindowSize size) {
-  if (device.empty() || !ValidStreamWindowSize(size.width, size.height)) return -1;
-  if (GetStreamWindowSize(device) == size) return 0;
-  auto sizes = ini_->stream_window_sizes;
-  sizes[device] = {size.width, size.height};
-  if (StoreValues({{"device_stream_window_sizes", sizes.dump()}}) != 0) return -1;
-  ini_->stream_window_sizes = std::move(sizes);
+int ConfigCenter::SetStreamWindowState(const std::string& device, StreamWindowState state) {
+  if (device.empty() || !ValidStreamWindowSize(state.width, state.height)) return -1;
+  if (GetStreamWindowState(device) == state) return 0;
+  auto states = ini_->stream_window_states;
+  states[device] = {state.width, state.height};
+  if (state.fullscreen) states[device].push_back(true);
+  if (StoreValues({{"device_stream_window_sizes", states.dump()}}) != 0) return -1;
+  ini_->stream_window_states = std::move(states);
   return 0;
+}
+
+ConfigCenter::StreamControlPosition ConfigCenter::GetStreamControlPosition() const {
+  const long offset = ini_->GetLongValue(section_, "stream_control_offset", -1);
+  return {ini_->GetBoolValue(section_, "stream_control_docked_left", true),
+          offset >= 0 && offset <= 32768 ? static_cast<int>(offset) : -1};
+}
+
+int ConfigCenter::SetStreamControlPosition(StreamControlPosition position) {
+  if (position.offset < 0 || position.offset > 32768) return -1;
+  const auto previous = GetStreamControlPosition();
+  if (previous.docked_left == position.docked_left && previous.offset == position.offset) return 0;
+  return StoreValues({{"stream_control_docked_left", position.docked_left ? "true" : "false"},
+                      {"stream_control_offset", std::to_string(position.offset)}});
 }
 
 int ConfigCenter::SetPortableServicePromptSuppressed(bool suppressed) {
