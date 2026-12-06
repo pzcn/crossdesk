@@ -9,6 +9,7 @@ import android.view.View;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -235,6 +236,37 @@ public class RemoteVideoMouseGestureTest {
         });
     }
 
+    @Test public void nativeTouchCursorFeedbackKeepsVirtualMouseTarget() throws Exception {
+        JSONObject feedback = new JSONObject().put("seq", 1).put("shape", 0)
+                .put("visible", true).put("render_mode", 1).put("position_valid", true)
+                .put("position_update", true).put("display_id", 0).put("x", .1).put("y", .1);
+        main(() -> {
+            Fixture f = new Fixture();
+            f.view.setNativeTouch(true);
+            MobileUi ui = new MobileUi(f.view.getContext());
+            VirtualMouseBar bar = new VirtualMouseBar(ui, f.view.mouseInput);
+            bar.setLayoutParams(new android.widget.FrameLayout.LayoutParams(
+                    ui.dp(VirtualMouseBar.WIDTH_DP), ui.dp(VirtualMouseBar.HEIGHT_DP)));
+            f.view.positionMouseBar(bar, 570 * f.density, 565 * f.density);
+            f.view.moveMouseBar(-210 * f.density, -245 * f.density);
+            float[] target = f.packets.get(f.packets.size() - 1);
+            f.packets.clear();
+
+            f.send(ACTION_DOWN, 60, 60);
+            f.send(ACTION_UP, 60, 60);
+            assertFalse(f.contacts.isEmpty());
+            assertTrue(f.packets.isEmpty());
+            assertTrue(f.remoteCursor.receiveState(feedback, SystemClock.elapsedRealtime()));
+            f.view.remoteCursorChanged();
+            assertTrue("Host feedback must not emit mouse input", f.packets.isEmpty());
+
+            f.view.mouseInput.scroll(1);
+            assertEquals(2, f.packets.size());
+            assertArrayEquals(new float[]{target[0], target[1], 0, 0}, f.packets.get(0), EPS);
+            assertArrayEquals(new float[]{target[0], target[1], 7, 1}, f.packets.get(1), EPS);
+        });
+    }
+
     private static void main(Runnable work) throws Exception {
         FutureTask<Void> task = new FutureTask<>(work, null);
         InstrumentationRegistry.getInstrumentation().runOnMainSync(task);
@@ -242,6 +274,7 @@ public class RemoteVideoMouseGestureTest {
     }
 
     private static final class Fixture implements RemoteVideoView.Session {
+        final RemoteCursorState remoteCursor = new RemoteCursorState();
         final RemoteVideoView view;
         final View surface, cursor;
         final float density;
@@ -293,6 +326,7 @@ public class RemoteVideoMouseGestureTest {
             finally { event.recycle(); }
         }
 
+        @Override public RemoteCursorState remoteCursor() { return remoteCursor; }
         @Override public boolean supportsNativeTouch() { return true; }
         @Override public boolean supportsRelativeMouse() { return true; }
         @Override public void pointer(float x, float y, int flag, int wheel) { packets.add(new float[]{x, y, flag, wheel}); }

@@ -52,8 +52,12 @@ final class RemoteMouseInput {
         hardwareButtons = mask & 7;
         sendChanges(previous);
     }
-    void move(float x, float y) {
+    // Host feedback is not input: do not echo it or change button ownership.
+    void adoptPosition(float x, float y) {
         this.x = Math.max(0, Math.min(1, x)); this.y = Math.max(0, Math.min(1, y));
+    }
+    void move(float x, float y) {
+        adoptPosition(x, y);
         send(0, 0);
     }
     void drag(float dx, float dy) {
