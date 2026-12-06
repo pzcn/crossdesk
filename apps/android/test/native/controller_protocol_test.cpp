@@ -5,6 +5,12 @@
 
 int main() {
   using namespace crossdesk;
+  assert(android_controller::IsCursorMessage(kMouseStream, ControlType::cursor_state));
+  assert(android_controller::IsCursorMessage(kCursorImageStream, ControlType::cursor_image));
+  assert(android_controller::IsCursorMessage(kMouseStream, ControlType::cursor_image));
+  assert(!android_controller::IsCursorMessage(kCursorImageStream, ControlType::cursor_state));
+  assert(!android_controller::IsCursorMessage(kControlStream, ControlType::cursor_image));
+  assert(!android_controller::IsCursorMessage(kMouseStream, ControlType::mouse));
   for (int quality = -1; quality <= 3; ++quality)
     for (int rate : {0, 24, 30, 60, 120})
       for (int preference = -1; preference <= 3; ++preference) {

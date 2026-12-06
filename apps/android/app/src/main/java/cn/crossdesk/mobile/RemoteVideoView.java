@@ -8,6 +8,8 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
+import android.graphics.RectF;
+import android.view.PointerIcon;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -42,8 +44,11 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         void touch(float[] points);
         // dev 分支的查看模式由真实会话提供；测试替身未实现时按可控制处理。
         default boolean isViewOnly() { return false; }
+        default RemoteCursorState remoteCursor() { return null; }
     }
     private final Session session;
+    private boolean useRemoteCursor = true;
+    private long cursorPositionRevision = -1;
     final RemoteMouseInput mouseInput;
     java.util.function.IntConsumer videoBottomChanged;
     Runnable remoteFocusChanged;
@@ -171,6 +176,39 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     void refreshCursorVisibility() {
         boolean hide = pictureInPicture || (gameMode && session.supportsRelativeMouse());
         cursor.setVisibility(hide ? GONE : VISIBLE);
+        remoteCursorChanged();
+    }
+    void setUseRemoteCursor(boolean enabled) {
+        useRemoteCursor = enabled;
+        remoteCursorChanged();
+    }
+    private boolean remoteCursorEnabled() {
+        RemoteCursorState state = session.remoteCursor();
+        return useRemoteCursor && !gameMode && !pictureInPicture && state != null && state.received;
+    }
+    void remoteCursorChanged() {
+        RemoteCursorState state = session.remoteCursor();
+        if (state != null && useRemoteCursor && !gameMode &&
+                state.positionRevision != cursorPositionRevision) {
+            cursorPositionRevision = state.positionRevision;
+            if (state.onSelectedDisplay()) {
+                x = state.x; y = state.y;
+                mouseInput.adoptPosition(x, y);
+                if (virtualMouse != null && hardwarePointerDevice == NO_MOUSE) {
+                    virtualX = x; virtualY = y;
+                    if (viewport.width() > 0) layoutMouseBarButtons(viewport);
+                }
+            }
+        }
+        // The OS pointer is hidden only over the streamed image, not over
+        // local controls or letterboxing. Canvas remains the single cursor renderer.
+        cursor.setPointerIcon(remoteCursorEnabled() && !session.isViewOnly()
+                ? PointerIcon.getSystemIcon(getContext(), PointerIcon.TYPE_NULL) : null);
+        cursor.invalidate();
+        if (state != null && remoteCursorEnabled()) {
+            long delay = state.timeUntilExpiry(android.os.SystemClock.elapsedRealtime());
+            if (delay > 0) cursor.postInvalidateDelayed(delay);
+        }
     }
     void setGameMode(boolean active) {
         releaseMouse();
@@ -221,6 +259,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
             @Override public void surface(Surface surface) { session.surface(surface); }
             @Override public void touch(float[] points) { session.touch(points, false); }
             @Override public boolean isViewOnly() { return session.isViewOnly(); }
+            @Override public RemoteCursorState remoteCursor() { return session.remoteCursor; }
         });
     }
     RemoteVideoView(Context context, Session session) {
@@ -303,6 +342,7 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
             return true;
         });
         setContentDescription(L10n.tr("远程桌面：轻触点击，拖动移动，长按或双指轻点右键，双指捏合缩放，双指滑动滚动，放大后三指拖动画面"));
+        remoteCursorChanged();
     }
     void videoSize(int width, int height) {
         if (width <= 0 || height <= 0) return;
@@ -988,6 +1028,8 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
     private final class Cursor extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path arrow = new Path();
+        private final RectF bitmapBounds = new RectF();
+        private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final float arrowWidth = 12, arrowHeight = 15;
         Cursor(Context context) {
             super(context); setClickable(true); setContentDescription(L10n.tr("远程桌面触控区域"));
@@ -1007,8 +1049,89 @@ final class RemoteVideoView extends FrameLayout implements SurfaceHolder.Callbac
         @android.annotation.SuppressLint("ClickableViewAccessibility")
         @Override public boolean onTouchEvent(MotionEvent event) { return touch(event); }
         @Override public boolean performClick() { super.performClick(); aimMouseBar(); click(1, 2); return true; }
+        @Override public PointerIcon onResolvePointerIcon(MotionEvent event, int pointerIndex) {
+            if (remoteCursorEnabled() && !session.isViewOnly()) {
+                return PointerIcon.getSystemIcon(getContext(),
+                        viewport.contains(event.getX(pointerIndex), event.getY(pointerIndex))
+                                ? PointerIcon.TYPE_NULL : PointerIcon.TYPE_ARROW);
+            }
+            return super.onResolvePointerIcon(event, pointerIndex);
+        }
+        private void semanticLine(Canvas canvas, float x1, float y1, float x2, float y2) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(3); paint.setColor(Color.BLACK);
+            canvas.drawLine(x1, y1, x2, y2, paint);
+            paint.setStrokeWidth(1); paint.setColor(Color.WHITE);
+            canvas.drawLine(x1, y1, x2, y2, paint);
+        }
+        private void drawSemantic(Canvas canvas, int shape) {
+            switch (shape) {
+                case 6: // Crosshair.
+                    semanticLine(canvas, -7, 0, 7, 0);
+                    semanticLine(canvas, 0, -7, 0, 7);
+                    return;
+                case 7: // I-beam.
+                    semanticLine(canvas, 0, -7, 0, 7);
+                    semanticLine(canvas, -3, -7, 3, -7);
+                    semanticLine(canvas, -3, 7, 3, 7);
+                    return;
+                case 15: case 19: case 20: case 25: // Horizontal resize.
+                case 16: case 17: case 18: case 26: // Vertical resize.
+                case 21: case 22: case 23: case 24: case 27: case 28:
+                    if (shape == 16 || shape == 17 || shape == 18 || shape == 26) canvas.rotate(90);
+                    else if (shape == 21 || shape == 24 || shape == 27) canvas.rotate(-45);
+                    else if (shape == 22 || shape == 23 || shape == 28) canvas.rotate(45);
+                    semanticLine(canvas, -8, 0, 8, 0);
+                    semanticLine(canvas, -8, 0, -4, -4); semanticLine(canvas, -8, 0, -4, 4);
+                    semanticLine(canvas, 8, 0, 4, -4); semanticLine(canvas, 8, 0, 4, 4);
+                    return;
+                default:
+                    canvas.translate(-arrowWidth*.08f, -arrowHeight*.04f);
+                    paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(1.75f);
+                    paint.setColor(Color.BLACK); canvas.drawPath(arrow, paint);
+                    paint.setStyle(Paint.Style.FILL); paint.setColor(Color.WHITE); canvas.drawPath(arrow, paint);
+            }
+        }
+        private boolean drawRemoteCursor(Canvas canvas) {
+            if (!remoteCursorEnabled()) return false;
+            RemoteCursorState state = session.remoteCursor();
+            boolean localFallback = !session.isViewOnly() && !nativeTouch;
+            int shape = state.resolvedShape(android.os.SystemClock.elapsedRealtime(), localFallback);
+            if (shape == RemoteCursorState.NONE || state.embedded()) return true;
+            if (state.positionKnown && !state.onSelectedDisplay()) return true;
+            if (!state.positionKnown && !localFallback) return true;
+            if (viewport.width() <= 0 || viewport.height() <= 0) return true;
+            // Use the exact same normalized position as the input path. Do not
+            // feed presentation-only offsets back into the remote input coordinates.
+            float px = state.positionKnown ? state.x : x;
+            float py = state.positionKnown ? state.y : y;
+            if (virtualMouse != null && hardwarePointerDevice == NO_MOUSE && !session.isViewOnly()
+                    && !Float.isNaN(virtualX)) { px = virtualX; py = virtualY; }
+            float tipX = viewport.left() + (px + state.offsetX) * viewport.width();
+            float tipY = viewport.top() + (py + state.offsetY) * viewport.height();
+            int saved = canvas.save();
+            canvas.clipRect(viewport.left(), viewport.top(), viewport.left() + viewport.width(),
+                    viewport.top() + viewport.height());
+            RemoteCursorState.CursorImage image = state.currentImage();
+            if (image != null) {
+                float scale = state.bitmapScale(viewport, frameWidth, frameHeight, image);
+                float left = tipX - image.hotspotX * scale, top = tipY - image.hotspotY * scale;
+                bitmapBounds.set(left, top, left + image.bitmap.getWidth() * scale,
+                        top + image.bitmap.getHeight() * scale);
+                canvas.drawBitmap(image.bitmap, null, bitmapBounds, bitmapPaint);
+            } else {
+                canvas.translate(tipX, tipY);
+                float density = getResources().getDisplayMetrics().density;
+                canvas.scale(density, density);
+                drawSemantic(canvas, shape);
+            }
+            canvas.restoreToCount(saved);
+            return true;
+        }
         @Override protected void onDraw(Canvas canvas) {
-            // Android draws the physical pointer; neither touch arrow should follow it.
+            if (drawRemoteCursor(canvas)) return;
+            // Android draws the physical pointer when remote presentation is disabled or unsupported.
             if (session.isViewOnly() || hardwarePointerDevice != NO_MOUSE || (nativeTouch && !gameMode)) return;
             if (virtualMouse != null && !Float.isNaN(virtualX)) {
                 virtualMouse.drawPointer(canvas, viewport.left() + virtualX * viewport.width(),

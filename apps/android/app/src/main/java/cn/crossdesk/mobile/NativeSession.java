@@ -32,6 +32,7 @@ final class NativeSession implements AutoCloseable {
         default void fileTransfer(String name,double progress,boolean sending,File received) { }
         default void controlFeedback(String message) { }
         default void privacyChanged() { }
+        default void remoteCursorChanged() { }
         default void displayResolutionFailed(long requestId) { }
         default void signaling(int state, String deviceId) { }
         default void signalingEnded(String reason) { ended(reason); }
@@ -70,6 +71,8 @@ final class NativeSession implements AutoCloseable {
     void setViewOnly(boolean value) { viewOnly = value; }
     private int touchDisplay;
     final RemotePrivacyScreen privacyScreen = new RemotePrivacyScreen();
+    // Owned by the live session, not by an Activity or a recreated video View.
+    final RemoteCursorState remoteCursor = new RemoteCursorState();
     private int signalState;
     private volatile long signalGeneration;
     private boolean presenceRequested;
@@ -261,6 +264,24 @@ final class NativeSession implements AutoCloseable {
                         else fail(status >= 0 && status < reasons.length ? reasons[status] : L10n.tr("连接已结束"));
                     }
                 } else if (type == 4) {
+                    int actionType = event.optInt("type", -1);
+                    if (actionType == RemoteCursorState.STATE_MESSAGE) {
+                        JSONObject state = event.optJSONObject("cursor_state");
+                        if (state != null) ui(() -> {
+                            if (remoteCursor.receiveState(state, android.os.SystemClock.elapsedRealtime()))
+                                listener.remoteCursorChanged();
+                        });
+                        return;
+                    }
+                    if (actionType == RemoteCursorState.IMAGE_MESSAGE) {
+                        String id = event.optString("image_id", "");
+                        // Decode only on the RTC executor, never in the video/UI render path.
+                        RemoteCursorState.CursorImage image = RemoteCursorState.decodeImage(event);
+                        ui(() -> {
+                            if (remoteCursor.receiveImage(id, image)) listener.remoteCursorChanged();
+                        });
+                        return;
+                    }
                     if(event.optInt("type",-1)==14){
                         networkStatistics.receiveRemoteEncoder(event.getJSONObject("video_codec").getString("encoder"));
                         return;
@@ -280,6 +301,7 @@ final class NativeSession implements AutoCloseable {
                         }
                     }
                     ui(() -> {
+                        if (info != null) remoteCursor.hostInfo(info);
                         if(event.optInt("type",-1)==10){
                             privacyScreen.receive(event,android.os.SystemClock.elapsedRealtime());
                             listener.privacyChanged();
@@ -345,7 +367,8 @@ final class NativeSession implements AutoCloseable {
     }
     void surface(Surface value) { execute(() -> { surface = value; if (handle != 0) nSurface(handle, value); }); }
     void pointer(float x, float y, int flag, int wheel) {
-        if (viewOnly) return;
+        if (viewOnly || closed) return;
+        if (connected) remoteCursor.noteInput(x, y, android.os.SystemClock.elapsedRealtime());
         execute(() -> { if (connected) nPointer(handle, x, y, flag, wheel); });
     }
     void pointerRelative(int flag, float dx, float dy, int wheel) {
@@ -407,6 +430,7 @@ final class NativeSession implements AutoCloseable {
         return true;
     }
     void control(int type, int value) {
+        if (type == 4) remoteCursor.selectDisplay(value);
         AudioPlayer player = audio;
         if (type == 2 && player != null) player.setEnabled(value != 0);
         execute(() -> {
