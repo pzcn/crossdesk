@@ -229,6 +229,7 @@ enabled at build time) when it is unavailable.
 --USE_DRM=true/false: Enable DRM capture on Linux, disabled by default
 --CROSSDESK_PORTABLE=true/false: Build the portable variant, disabled by default
 --CROSSDESK_VERSION=xxx: Set the CrossDesk version
+--CROSSDESK_DESKTOP_UPDATE_CHECK=true: Check official desktop releases and show update prompts and the manual check button. Defaults to false on the personal branch
 --CROSSDESK_UPDATE_PUBLIC_KEY=xxx: Optional Ed25519 update verification key, 64 lowercase hex characters; empty by default, disabling in-app update installation
 --MINIRTC_ENABLE_AOM=true/false: Build the optional libaom backend, disabled by default. AV1 software fallback uses SVT-AV1 and dav1d.
 
