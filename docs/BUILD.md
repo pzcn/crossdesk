@@ -220,6 +220,7 @@ PipeWire 不属于强制运行时依赖：程序在运行时检测宿主系统�
 --USE_DRM=true/false: 在 Linux 上启用 DRM 捕获，默认不启用
 --CROSSDESK_PORTABLE=true/false: 构建便携版本，默认不启用
 --CROSSDESK_VERSION=xxx: 指定 CrossDesk 的版本
+--CROSSDESK_DESKTOP_UPDATE_CHECK=true: 桌面端官方更新检查、提示和手动检查入口，自用分支默认关闭，可设为 true 恢复
 --CROSSDESK_UPDATE_PUBLIC_KEY=xxx: 可选的 Ed25519 更新验签公钥，64 个小写十六进制字符；默认为空，不启用自动安装更新
 --MINIRTC_ENABLE_AOM=true/false: 编译可选 libaom 后端，默认不启用；AV1 软件回退使用 SVT-AV1 / dav1d
 

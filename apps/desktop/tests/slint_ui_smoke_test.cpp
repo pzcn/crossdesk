@@ -737,24 +737,24 @@ bool VerifyWorkbenchActions() {
   window->on_connect_requested([&](slint::SharedString id) {
     if (id == "987 654 321") ++connections;
   });
-  click(width / 2 - 48, 150);
-  click(width / 2 - 98, 184);
-  click(width / 2 - 68, 184);
-  click(width / 2 - 38, 184);
+  click(width / 2 - 48, 136);
+  click(width / 2 - 98, 168);
+  click(width / 2 - 68, 168);
+  click(width / 2 - 38, 168);
   if (copies != 1 || visibility_changes != 1 || refreshes != 1 ||
       !window->get_reset_password_open()) return false;
   window->set_reset_password_open(false);
   window->set_password_change_pending(true);
-  click(width / 2 - 68, 184);
-  click(width / 2 - 38, 184);
+  click(width / 2 - 68, 168);
+  click(width / 2 - 38, 168);
   if (refreshes != 1 || window->get_reset_password_open()) return false;
-  click(width * 0.75f - 6, 216);
+  click(width * 0.75f - 6, 200);
   // Space activates the focused primary button; pending state blocks repeats.
   window->window().dispatch_key_press_event(" ");
   window->window().dispatch_key_release_event(" ");
   if (connections != 2) return false;
   window->set_connection_pending(true);
-  click(width * 0.75f - 6, 216);
+  click(width * 0.75f - 6, 200);
   if (connections != 2) return false;
   window->set_connection_pending(false);
   click(width - 38, 20);
