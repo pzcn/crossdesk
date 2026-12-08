@@ -83,6 +83,7 @@ struct ThirdPartyLicensesView: View {
         List {
             Section {
                 LabeledContent(NSLocalizedString("版本", comment: ""), value: appUpdates.currentVersion)
+                if AppUpdateChecker.officialUpdateChecksEnabled {
                 if appUpdates.updateAvailable, let appStoreURL = appUpdates.appStoreURL {
                     Link(destination: appStoreURL) {
                         HStack {
@@ -116,6 +117,7 @@ struct ThirdPartyLicensesView: View {
                     else { session.showPrivacyNotice() }
                 }
                 .disabled(appUpdates.status == .checking)
+                }
             }
             switch LicenseCatalog.bundled {
             case .success(let catalog):

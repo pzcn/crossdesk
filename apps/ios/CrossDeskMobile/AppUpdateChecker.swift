@@ -4,6 +4,7 @@ import StoreKit
 
 /// Main-thread checks of the version actually published on the App Store.
 final class AppUpdateChecker: ObservableObject {
+    static let officialUpdateChecksEnabled = false
     enum Status { case idle, checking, upToDate, available, unavailable, requiresNewerOS, failed }
     // Fetchers complete asynchronously on the main thread.
     typealias Fetch = (@escaping (Data?) -> Void) -> (() -> Void)
