@@ -12,6 +12,8 @@ import { MobilePlatform, MobileLifecycle } from './MobilePlatform';
 import { AnnouncementInbox, AnnouncementItem, AnnouncementRequest, AnnouncementResponse } from './AnnouncementInbox';
 import { VideoSettings, VideoValues, NetworkStatistics, NetworkReport, RecentPresence, PresenceMessage, asciiKey } from './ControllerModels';
 
+export const OFFICIAL_UPDATE_CHECKS_ENABLED: boolean = false;
+
 interface Command {
   viewOnly?: boolean;
   forceRelay?: boolean;
@@ -741,7 +743,7 @@ export class MobileController {
     if (controller) this.platform.surface(controller, this.state.width, this.state.height);
   }
   async checkLocal(manual: boolean = false): Promise<void> {
-    if (!this.state.consent || !this.foreground || this.checkingLocal) return;
+    if (!OFFICIAL_UPDATE_CHECKS_ENABLED || !this.state.consent || !this.foreground || this.checkingLocal) return;
     this.checkingLocal = true; const request = ++this.versionRequest; this.localVersionRequest = request;
     const epoch = this.uiEpoch; if (manual) this.state.updateStatus = tr("正在检查…");
     const body = await this.platform.version();
@@ -751,7 +753,7 @@ export class MobileController {
     else if (manual) this.state.updateStatus = tr("检查失败，请稍后重试");
   }
   private async checkRemote(version: string): Promise<void> {
-    if (this.checkedRemote || !this.foreground || !this.state.consent || !this.state.ready) return;
+    if (!OFFICIAL_UPDATE_CHECKS_ENABLED || this.checkedRemote || !this.foreground || !this.state.consent || !this.state.ready) return;
     this.checkedRemote = true;
     if (!version || !/^\d+\.\d+\.\d+/.test(version)) { this.state.notice = tr("被控端版本过低，请升级到最新版本。"); this.state.modal = 'upgrade'; return; }
     const request = ++this.versionRequest, connection = this.connection; this.remoteVersionRequest = request;
@@ -925,7 +927,7 @@ export class MobileController {
           .then((saved: boolean) => { if (saved && valid()) { this.previewSaved = true; this.history(); } })
           .catch(() => {}).finally(() => { if (current()) this.previewPending = false; });
       } else if (e.path) this.store.discardRaw(e.path);
-    } else if (e.type === 'version') {
+    } else if (e.type === 'version' && OFFICIAL_UPDATE_CHECKS_ENABLED) {
       if (e.request === this.localVersionRequest && this.foreground && this.state.consent) {
         if (e.ok) { this.state.update = e.latest ?? ''; this.state.updateStatus = this.state.update ? tr("发现新版本 {0}", [String(this.state.update)]) : tr("已是最新版本"); }
         else this.state.updateStatus = tr("暂无鸿蒙版本信息，请稍后重试");
