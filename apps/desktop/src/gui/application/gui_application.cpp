@@ -181,6 +181,12 @@ bool IsPreciseScrollEvent([[maybe_unused]] const slint::Window& window) {
 #endif
 }
 
+#if defined(CROSSDESK_DESKTOP_UPDATE_CHECK)
+constexpr bool kDesktopUpdateCheckEnabled = CROSSDESK_DESKTOP_UPDATE_CHECK;
+#else
+constexpr bool kDesktopUpdateCheckEnabled = false;
+#endif
+
 bool SupportsControlHandCursor([[maybe_unused]] const slint::Window& window) {
 #if defined(_WIN32)
   return LoadCursorW(nullptr, IDC_HAND) != nullptr;
@@ -2217,7 +2223,8 @@ void GuiApplication::InitializeUi() {
 #endif
   const auto last_presented = config_center_->GetLastPresentedRelease();
   ui_->main->set_release_welcome_pending(
-      last_presented.empty() || IsNewerVersion(last_presented, CROSSDESK_VERSION));
+      kDesktopUpdateCheckEnabled &&
+      (last_presented.empty() || IsNewerVersion(last_presented, CROSSDESK_VERSION)));
 #if defined(__APPLE__)
   SetMacStreamImmersiveFullscreen(config_center_->IsMacosImmersiveFullscreenEnabled());
   ui_->video_scheduler.Start([this](double queued_ms) {
@@ -2508,7 +2515,7 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
   main->set_daemon_enabled(enable_daemon_);
   main->set_save_remote_previews(config_center_->IsSaveRemotePreviews());
 #if CROSSDESK_HAS_UPDATER
-  const bool updates_supported = updater_ && updater_->Supported();
+  const bool updates_supported = kDesktopUpdateCheckEnabled && updater_ && updater_->Supported();
   main->set_auto_download_updates_supported(updates_supported);
   main->set_auto_install_updates_supported(updates_supported && updater::Controller::kSupportsIdleInstall);
   main->set_auto_download_updates(config_center_->AutoDownloadUpdates());
@@ -3210,10 +3217,13 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
       LOG_WARN("Could not persist the displayed release version");
     }
   });
-  main->on_check_for_updates([this] {
-    update_checker_->RequestCheck();
-    SyncMainWindow();
-  });
+  main->set_update_check_enabled(kDesktopUpdateCheckEnabled);
+  if constexpr (kDesktopUpdateCheckEnabled) {
+    main->on_check_for_updates([this] {
+      update_checker_->RequestCheck();
+      SyncMainWindow();
+    });
+  }
   main->on_connection_cancel([this] {
     DisconnectSession(ui_->connection_dialog_remote_id);
     re_enter_remote_id_ = true;
@@ -4456,7 +4466,9 @@ bool GuiApplication::IdleForUpdate() {
 #endif
 
 void GuiApplication::PollUpdateCheck() {
-  const bool checked = update_checker_->Poll();
+  // Poll() starts the periodic release check, so it must stay behind the
+  // same gate; the updater block below still runs for startup recovery.
+  const bool checked = kDesktopUpdateCheckEnabled && update_checker_->Poll();
 #if CROSSDESK_HAS_UPDATER
   if (updater_) {
     // The event loop is running and initialization has completed.
@@ -4466,7 +4478,8 @@ void GuiApplication::PollUpdateCheck() {
       startup_confirmed = true;
     }
     const auto& latest = update_checker_->latest();
-    const bool can_install = update_checker_->update_available() && latest &&
+    const bool can_install = kDesktopUpdateCheckEnabled &&
+        update_checker_->update_available() && latest &&
         updater_->Available(latest->update_envelope, latest->version);
     const bool install = updater::Controller::kSupportsIdleInstall && can_install &&
         config_center_->AutoInstallUpdates() &&
@@ -4474,7 +4487,8 @@ void GuiApplication::PollUpdateCheck() {
          updater_->installing_when_idle());
     const bool scheduled = updater_->ScheduleAutomatic(
         can_install ? &latest->update_envelope : nullptr,
-        {config_center_->AutoDownloadUpdates(), install, install && IdleForUpdate(),
+        {kDesktopUpdateCheckEnabled && config_center_->AutoDownloadUpdates(), install,
+         install && IdleForUpdate(),
          ui_->main->get_update_confirm_open() || ui_->wall->get_update_confirm_open()},
         [this] { return config_center_->GetUpdateProxy(); });
     bool allow_commit = true;
@@ -4530,6 +4544,7 @@ void GuiApplication::PollUpdateCheck() {
     }
   }
 #endif
+  if constexpr (!kDesktopUpdateCheckEnabled) return;
   // The first tick runs after show()/event-loop startup. Poll never waits for
   // networking and all application/model changes remain on this UI thread.
   if (!checked ||
@@ -6780,7 +6795,8 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     if (props->net_traffic_stats_button_pressed_) remote_version = props->remote_app_version_;
     wayland_share_ended = props->wayland_share_ended_;
     // Wait for host_info: a version still in transit is not a legacy peer.
-    if (props->remote_host_info_received_ && !props->remote_update_dismissed_) {
+    if (kDesktopUpdateCheckEnabled && props->remote_host_info_received_ &&
+        !props->remote_update_dismissed_) {
       remote_update_available = props->remote_app_version_.empty() ||
           (update_checker_->latest() &&
            AvailableAppUpdate(props->remote_app_version_,
