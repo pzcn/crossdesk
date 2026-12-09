@@ -54,6 +54,11 @@ export class MobileStore {
   }
   number(key: string, fallback: number): number { const value = this.data.getSync(key, fallback); return typeof value === 'number' ? value : fallback; }
   put(key: string, value: string | number | boolean): void { this.data.putSync(key, value); this.data.flushSync(); }
+  saveControlOrbPosition(dockedLeft: boolean, offset: number): void {
+    this.data.putSync('controlOrbDockedLeft', dockedLeft);
+    this.data.putSync('controlOrbOffset', offset);
+    this.data.flushSync();
+  }
   static scope(server: string, port: number): string { return `${server.trim().toLowerCase().replace(/\.$/, '')}:${port}`; }
   static microphoneKey(scope: string, id: string): string { return `microphone:${JSON.stringify([scope, id])}`; }
   static async hash(value: string): Promise<string> {

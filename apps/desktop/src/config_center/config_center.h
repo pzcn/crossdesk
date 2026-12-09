@@ -83,6 +83,12 @@ class ConfigCenter {
 
  public:
   enum class LoadMode { RepairFile, ReadOnly };
+
+  struct StreamControlPosition {
+    bool docked_left;
+    int offset;  // -1 when the user has never saved a position.
+  };
+
   explicit ConfigCenter(const std::filesystem::path& config_path = "config.ini",
                         LoadMode mode = LoadMode::RepairFile);
   ~ConfigCenter();
@@ -176,6 +182,7 @@ class ConfigCenter {
   int SetLastPresentedRelease(const std::string& version);
   int SetUpdatePreferences(bool download, bool install);
   int SetFileTransferSavePath(const std::string& path);
+  int SetStreamControlPosition(StreamControlPosition position);
 
   // read config
 
@@ -241,6 +248,7 @@ class ConfigCenter {
   bool AutoDownloadUpdates() const { return auto_download_updates_; }
   bool AutoInstallUpdates() const { return auto_install_updates_; }
   std::string GetFileTransferSavePath() const;
+  StreamControlPosition GetStreamControlPosition() const;
 
   int Load(LoadMode mode = LoadMode::RepairFile);
   int Save();
