@@ -1,6 +1,6 @@
 import { tr, currentLanguage } from '../mobile/Localization';
 import { common } from '@kit.AbilityKit';
-import { MobileController, MobileState, RemoteDisplay } from '../mobile/MobileController';
+import { MobileController, MobileState, RemoteDisplay, OFFICIAL_UPDATE_CHECKS_ENABLED } from '../mobile/MobileController';
 import { MobileRemoteView } from '../mobile/MobileRemoteView';
 import { MobileTheme, MobileSegment, MobileIcon, MobileIconButton, MobilePrimaryButton } from '../mobile/MobileWidgets';
 import { videoFrameRates } from '../mobile/ControllerModels';
@@ -571,10 +571,12 @@ struct Mobile {
         this.ValueRow(tr("版本"), this.state.version)
         this.SettingRow(tr("复制诊断 ID"), '', () => this.controller?.copyDiagnostics(false))
         this.SettingRow(tr("复制最近故障信息"), '', () => this.controller?.copyDiagnostics(true))
-        if (this.state.update) { this.Rule(); this.SettingRow(tr("新版本可用"), `v${this.state.update}`, () => this.controller?.platform.openLink('https://crossdesk.cn')) }
-        if (this.state.updateStatus) { this.Footer(this.state.updateStatus) }
-        this.Rule()
-        this.Action(tr("检查更新"), () => this.controller?.checkLocal(true))
+        if (OFFICIAL_UPDATE_CHECKS_ENABLED && this.state.update) { this.Rule(); this.SettingRow(tr("新版本可用"), `v${this.state.update}`, () => this.controller?.platform.openLink('https://crossdesk.cn')) }
+        if (OFFICIAL_UPDATE_CHECKS_ENABLED) {
+          if (this.state.updateStatus) { this.Footer(this.state.updateStatus) }
+          this.Rule()
+          this.Action(tr("检查更新"), () => this.controller?.checkLocal(true))
+        }
       }.width('100%').backgroundColor(Color.White).borderRadius(12).clip(true).border({ width: 0.5, color: MobileTheme.line })
       Column() {
         this.SettingRow(tr("软件许可"), 'GPL-3.0-only', () => this.controller?.document('LICENSE', tr("软件许可")))

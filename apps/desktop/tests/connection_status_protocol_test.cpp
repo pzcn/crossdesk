@@ -129,8 +129,10 @@ int main() {
     std::cerr << "connection_runtime.cpp synthesizes a Failed status\n";
     ok = false;
   }
+  // The handler records the new state and reads the previous one to ignore
+  // duplicate Connected events without reinitializing the session.
   ok &= ExpectContains("peer_event_handler.cpp", peer_event_handler_cpp,
-                       "props->connection_status_.store(status);");
+                       "props->connection_status_.exchange(status);");
   ok &= ExpectContains("peer_event_handler.cpp", peer_event_handler_cpp,
                        "case MiniRtcConnectionStatus::MiniRtcConnectionFailed:");
   ok &= ExpectContains("connection_runtime.cpp", connection_runtime_cpp,

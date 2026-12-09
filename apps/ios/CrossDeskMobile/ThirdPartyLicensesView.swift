@@ -85,6 +85,7 @@ struct ThirdPartyLicensesView: View {
                 LabeledContent(NSLocalizedString("版本", comment: ""), value: appUpdates.currentVersion)
                 Button(NSLocalizedString("复制诊断 ID", comment: "")) { session.copyDiagnostics(lastFailure: false) }
                 Button(NSLocalizedString("复制最近故障信息", comment: "")) { session.copyDiagnostics(lastFailure: true) }
+                if AppUpdateChecker.officialUpdateChecksEnabled {
                 if appUpdates.updateAvailable, let appStoreURL = appUpdates.appStoreURL {
                     Link(destination: appStoreURL) {
                         HStack {
@@ -118,6 +119,7 @@ struct ThirdPartyLicensesView: View {
                     else { session.showPrivacyNotice() }
                 }
                 .disabled(appUpdates.status == .checking)
+                }
             }
             switch LicenseCatalog.bundled {
             case .success(let catalog):
