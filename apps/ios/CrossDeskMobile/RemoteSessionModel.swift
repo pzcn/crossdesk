@@ -800,7 +800,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         verifySignalingIfReachable()
         AppOrientation.resume()
         pictureInPicture.didBecomeActive()
-        appUpdates.setEnabled(hasNetworkConsent)
+        appUpdates.setEnabled(AppUpdateChecker.officialUpdateChecksEnabled && hasNetworkConsent)
         privacyNotice.didBecomeActive(hasNetworkConsent: hasNetworkConsent)
         refreshRecentConnectionPresenceAfterForeground()
         refreshAnnouncements()
@@ -830,7 +830,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     func acceptNetworkConsent() {
         privacyPreferences.setNetworkConsent(true)
         hasNetworkConsent = true
-        appUpdates.setEnabled(appIsActive)
+        appUpdates.setEnabled(AppUpdateChecker.officialUpdateChecksEnabled && appIsActive)
         privacyNotice.dismiss()
         configureBridge()
     }
@@ -1213,7 +1213,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func checkRemoteVersionIfNeeded() {
-        guard hasNetworkConsent, isConnected, remoteHostInfoReceived,
+        guard AppUpdateChecker.officialUpdateChecksEnabled, hasNetworkConsent, isConnected, remoteHostInfoReceived,
               !remoteVersionCheckAttempted else { return }
         remoteVersionCheckAttempted = true
         if remoteAppVersion.isEmpty {
