@@ -5,6 +5,7 @@
 #include <file_transfer_format.h>
 #include <web_clipboard_protocol.h>
 #include <algorithm>
+#include <set>
 #include <string_view>
 #include <utility>
 
@@ -270,7 +271,25 @@ void GuiApplication::TickLocalHost() {
     peer_events_->ApplyConnectionStatus(MiniRtcConnectionConnected, id, connected_at);
     return true;
   };
-  for (auto& message : local_host_->Receive()) {
+  const auto generation = local_host_->Generation();
+  auto incoming = local_host_->Receive();
+  auto retry = std::exchange(deferred_relays_, {});
+  if (!retry.empty()) {
+    const auto reset = [](const Json& m) {
+      const auto op = m.find("op");
+      return op != m.end() && (*op == "bulk_failed" || *op == "detached" || *op == "attached");
+    };
+    if (generation != relay_generation_ || !local_host_->Connected() ||
+        std::any_of(incoming.begin(), incoming.end(), reset)) retry.clear();
+  }
+  relay_generation_ = generation;
+  // Retry through the same authorization and epoch checks. Only the blocked
+  // peer's file stream waits. Audio, controls and other peers can still run.
+  std::set<std::pair<std::string, std::string>> blocked;
+  size_t deferred_bytes = 0;
+  for (size_t i = 0; i < retry.size() + incoming.size(); ++i) {
+    const bool retried = i < retry.size();
+    auto& message = retried ? retry[i].packet : incoming[i - retry.size()];
     try {
       const auto op = message.at("op").get<std::string>();
       if (op == "attached" || op == "detached") {
@@ -417,7 +436,28 @@ void GuiApplication::TickLocalHost() {
               }
             }
             const auto* data = reinterpret_cast<const char*>(bytes.data());
-            if (SendControllerData(id, data, bytes.size(), stream.c_str()) != 0) {
+            const bool file = IsFilePayload(stream, data, bytes.size());
+            const bool waiting = file && !blocked.empty() && blocked.contains({id, stream});
+            const bool expired = retried && GetTickCount64() >= retry[i].expires;
+            const int result = waiting || expired ? MiniRtcSendWouldBlock
+                : SendControllerData(id, data, bytes.size(), stream.c_str());
+            if (file && result == MiniRtcSendWouldBlock) {
+              blocked.emplace(id, stream);
+              const auto now = GetTickCount64();
+              const auto expires = retried ? retry[i].expires : now + 1000;
+              if (now < expires && deferred_bytes + bytes.size() <= 8 * 1024 * 1024 &&
+                  deferred_relays_.size() < 1024) {
+                deferred_bytes += bytes.size();
+                if (!retried) {
+                  Json packet{{"op", "data"}, {"id", id}, {"epoch", message.at("epoch")}, {"stream", stream}};
+                  packet["bytes"] = std::move(message.at("bytes"));
+                  message = std::move(packet);
+                }
+                deferred_relays_.push_back({std::move(message), expires});
+                continue;
+              }
+            }
+            if (result != 0) {
               if (auto failure = RelayFailure(stream, data, bytes.size())) {
                 const auto& [label, response] = *failure;
                 local_host_->Send({{"op","relay_failure"},{"id",id},{"epoch",message.at("epoch")},
@@ -504,10 +544,8 @@ void GuiApplication::TickLocalHost() {
               params.desktop_encoding_mode = message.at("disable_desktop_realtime_rate_control").get<bool>()
                   ? MiniRtcDesktopEncodingModeEncoderDefault : MiniRtcDesktopEncodingModeLowLoad;
             }
-            preferred_video_codec_ = params.video_codec;
-            params_.hardware_acceleration = params.hardware_acceleration;
-            params_.turn_mode = params.turn_mode;
-            params_.desktop_encoding_mode = params.desktop_encoding_mode;
+            if (!ApplyConnectionParams(params))
+              LOG_WARN("Could not update host connection settings");
           }
         } else if (op == "reconnect" || op == "register_device") {
           const bool register_device = op == "register_device";

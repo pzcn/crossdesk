@@ -69,7 +69,7 @@ class LocalHostChannel {
   std::atomic<bool> connected_{false};
   std::mutex mutex_;
   std::atomic<uint64_t> generation_{0};
-  bool ever_connected_ = false, send_audio_next_ = false, retired_ = false;
+  bool read_paused_ = false, send_audio_next_ = false, retired_ = false;
   std::condition_variable space_;
   std::deque<Packet> outgoing_, audio_;
   std::map<std::pair<std::string, uint64_t>, Totals> totals_;

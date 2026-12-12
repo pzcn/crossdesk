@@ -1,6 +1,5 @@
 #include "runtime/gui_runtime.h"
 
-#include "signaling.h"
 #include "rd_log.h"
 #include "web_clipboard_protocol.h"
 
@@ -42,7 +41,7 @@ void GuiRuntime::ResetEndpointRoutes() {
   ResetEndpointPeers();
 }
 
-void GuiRuntime::RetireEndpointPeer(const std::string& id) {
+void GuiRuntime::RetireEndpointPeer(const std::string& id, bool aborted) {
   const auto it = endpoint_peers_.find(id);
   if (it == endpoint_peers_.end()) return;
   auto events = it->second;
@@ -51,7 +50,7 @@ void GuiRuntime::RetireEndpointPeer(const std::string& id) {
   events->Deactivate();
   if (events->endpoint_started_) {
     events->ProcessConnectionStatus(MiniRtcConnectionClosed, id, 0);
-    EndpointClosed(id, events->endpoint_epoch_);
+    EndpointClosed(id, events->endpoint_epoch_, aborted);
   }
   {
     std::unique_lock lock(remote_sessions_mutex_);
@@ -108,14 +107,12 @@ bool GuiRuntime::CreateEndpointPeer(const std::string& id, uint64_t epoch, const
 
 void GuiRuntime::DeliverEndpointInput(EndpointInput input) {
   const auto& id = input.id;
-  auto& signal = input.signal;
-  const bool join = signal.value("type", "") == "start";
-  if (join) {
+  if (input.type == MiniRtcSessionStart) {
     auto current = endpoint_peers_.find(id);
     if (current == endpoint_peers_.end() || current->second->endpoint_epoch_ != input.epoch) {
       RetireEndpointPeer(id);
-      if (!CreateEndpointPeer(id, input.epoch, signal.at("transmission_id").get<std::string>())) {
-        EndpointClosed(id, input.epoch);
+      if (!CreateEndpointPeer(id, input.epoch, input.device)) {
+        EndpointClosed(id, input.epoch, true);
         return;
       }
     }
@@ -147,22 +144,22 @@ void GuiRuntime::DeliverEndpointInput(EndpointInput input) {
           owner.local_host_->Generation() == owner.endpoint_pipe_generation_)
         owner.local_host_->Reconnect();
     };
-    const auto ice = signal.at("ice").dump();
-    if (MiniRtcStartIncomingSession(events->BoundPeer(nullptr), id.c_str(), ice.data(), ice.size(),
-                                    observe, events.get()) != 0)
-      RetireEndpointPeer(id);
+    if (MiniRtcStartIncomingSession(events->BoundPeer(nullptr), id.c_str(), input.data.data(),
+                                    input.data.size(), observe, events.get()) != 0)
+      RetireEndpointPeer(id, true);
     return;
   }
   const auto it = endpoint_peers_.find(id);
   if (it == endpoint_peers_.end() || it->second->endpoint_epoch_ != input.epoch) return;
-  if (signal.value("type", "") == "end") {
-    MiniRtcSetSignalingStatus(it->second->BoundPeer(nullptr), MiniRtcSignalClosed);
+  if (input.type == MiniRtcSessionEnd) {
+    if (MiniRtcSetSignalingStatus(it->second->BoundPeer(nullptr), MiniRtcSignalClosed) != 0)
+      LOG_WARN("Failed to close endpoint signaling for [{}]", id);
     RetireEndpointPeer(id);
     return;
   }
-  const auto wire = signal.dump();
-  if (MiniRtcReceiveSignalingMessage(it->second->BoundPeer(nullptr), wire.data(), wire.size()) != 0)
-    RetireEndpointPeer(id);
+  if (MiniRtcReceiveSignalingMessage(it->second->BoundPeer(nullptr), input.data.data(),
+                                     input.data.size()) != 0)
+    RetireEndpointPeer(id, true);
 }
 
 void GuiRuntime::TickEndpointPeers() {
@@ -249,16 +246,16 @@ void GuiRuntime::CountEndpointPayload(const std::string& id, uint64_t epoch, boo
     (tx ? route.file_tx : route.file_rx) += bytes;
 }
 
-void GuiRuntime::EndpointClosed(const std::string& id, uint64_t epoch) {
+void GuiRuntime::EndpointClosed(const std::string& id, uint64_t epoch, bool aborted) {
   if (unattended_host_) {
-    id_router_.CloseHost(id, epoch);
+    id_router_.CloseHost(id, epoch, aborted);
     return;
   }
   std::lock_guard lock(endpoint_mutex_);
   const auto it = endpoint_routes_.find(id);
   if (it == endpoint_routes_.end() || it->second.epoch != epoch) return;
-  const Json end{{"op", "rtc_end"}, {"id", id}, {"epoch", it->second.epoch},
-                 {"attachment", endpoint_attachment_}};
+  const Json end{{"op", "rtc_end"}, {"id", id}, {"epoch", epoch},
+                 {"attachment", endpoint_attachment_}, {"aborted", aborted}};
   if (!local_host_->Send(end, endpoint_pipe_generation_) &&
       local_host_->Generation() == endpoint_pipe_generation_) local_host_->Reconnect();
   local_host_->ReportPayload(id, it->second.epoch, "gui");
@@ -303,10 +300,15 @@ bool GuiRuntime::HandleEndpointMessage(const Json& message) {
   const auto epoch = message.value("epoch", uint64_t{0});
   if (id.empty() || id.size() > 128 || !epoch) return true;
   if (op == "rtc_prepare" && managed_host_frontend_) {
-    if (ready_endpoint_device_.empty() || !IdConnectionsAllowed()) return true;
+    const auto reply = [&](const char* op) {
+      local_host_->Send({{"op", op}, {"attachment", attachment}, {"id", id}, {"epoch", epoch}},
+                        endpoint_pipe_generation_);
+      return true;
+    };
+    if (ready_endpoint_device_.empty() || !IdConnectionsAllowed()) return reply("rtc_abort");
     {
       std::lock_guard mirrors(local_host_state_mutex_);
-      if (mirrored_controllers_.contains(id)) return true;
+      if (mirrored_controllers_.contains(id)) return reply("rtc_abort");
     }
     auto [it, inserted] = endpoint_routes_.try_emplace(
         id, EndpointRoute{epoch, EndpointState::Prepared, ready_endpoint_device_});
@@ -322,12 +324,10 @@ bool GuiRuntime::HandleEndpointMessage(const Json& message) {
       if (!CreateEndpointPeer(id, epoch, device)) {
         std::lock_guard guard(endpoint_mutex_);
         endpoint_routes_.erase(id);
-        return true;  // The registration owner times out and admits locally.
+        return reply("rtc_abort");
       }
     }
-    local_host_->Send({{"op", "rtc_prepared"}, {"attachment", attachment}, {"id", id}, {"epoch", epoch}},
-                      endpoint_pipe_generation_);
-    return true;
+    return reply("rtc_prepared");
   }
   auto it = endpoint_routes_.find(id);
   // A password-authorized rejoin can race the previous transport's terminal
@@ -355,20 +355,25 @@ bool GuiRuntime::HandleEndpointMessage(const Json& message) {
     lock.unlock();
     RetireEndpointPeer(id);
   } else if (op == "rtc_input" && managed_host_frontend_) {
-    auto signal = message.at("signal");
+    const auto& signal = message.at("signal");
     const auto type = signal.value("type", "");
     const bool join = type == "start";
     if (join && !signal.contains("ice")) return true;
     if (!join && type != "end" && !IsAnswerOrCandidate(type)) return true;
-    if (signal.value("remote_user_id", "") !=
-            id ||
+    if (signal.value("remote_user_id", "") != id ||
         signal.value("transmission_id", "") != it->second.device ||
         (!join && it->second.state != EndpointState::Active))
       return true;
     it->second.state = EndpointState::Active;
     has_endpoint_routes_ = true;
+    auto device = it->second.device;
     lock.unlock();
-    DeliverEndpointInput({id, epoch, std::move(signal)});
+    if (join)
+      DeliverEndpointInput({id, epoch, MiniRtcSessionStart, std::move(device), signal.at("ice").dump()});
+    else if (type == "end")
+      DeliverEndpointInput({id, epoch, MiniRtcSessionEnd, std::move(device), {}});
+    else
+      DeliverEndpointInput({id, epoch, MiniRtcSessionMessage, std::move(device), signal.dump()});
   }
   return true;
 }

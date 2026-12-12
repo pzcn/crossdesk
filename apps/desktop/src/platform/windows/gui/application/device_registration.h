@@ -10,7 +10,7 @@
 #include <memory>
 #include <string>
 
-#include "signaling_client.h"
+#include "minirtc.h"
 
 namespace crossdesk {
 class GuiRuntime;
@@ -19,22 +19,19 @@ class PeerEventHandler;
 class DeviceRegistration {
  public:
   DeviceRegistration(GuiRuntime& owner, std::shared_ptr<PeerEventHandler> events);
+  ~DeviceRegistration();
   int Start(const std::string& diagnostics, const std::string& announcements);
-  int Send(const char* data, size_t size) {
-    return client_.Authenticated() ? client_.SendApplication(data, size) : -1;
+  int Send(const char* data, size_t size) { return MiniRtcSendSignalMessage(peer_, data, size); }
+  void Report(uint64_t epoch, MiniRtcSessionEvent event) {
+    MiniRtcReportSessionEvent(peer_, epoch, event);
   }
-  void Reconnect() { client_.Reconnect(); }
-  void Resume() { client_.Verify(true); }
+  int Reconnect() { return MiniRtcReconnectSignal(peer_); }
+  void Resume() { MiniRtcResumeSignal(peer_); }
   void Close(const std::string& device);
 
  private:
-  using Json = nlohmann::json;
-  void Receive(const std::string& wire, Json message);
-  void LoggedIn(const Json& message);
-
-  GuiRuntime& owner_;
   std::shared_ptr<PeerEventHandler> events_;
-  minirtc::SignalingClient client_;
+  MiniRtcPeerPtr* peer_ = nullptr;
 };
 }  // namespace crossdesk
 

@@ -92,6 +92,7 @@ public:
 private:
 #ifdef _WIN32
   friend class GuiRuntime;
+  friend class DeviceRegistration;
   // Immutable for the lifetime of this admission's SDK callback context.
   std::string endpoint_id_, endpoint_device_;
   uint64_t endpoint_epoch_ = 0;

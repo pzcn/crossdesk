@@ -4,6 +4,7 @@
 #include <wtsapi32.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <string>
 #include "rd_log.h"
@@ -150,30 +151,38 @@ bool LocalHostChannel::Send(const nlohmann::json& message, uint64_t expected_gen
     Reconnect();
     return false;
   }
-  packet.bytes = nlohmann::json::to_cbor(message);
-  if (packet.bytes.empty() || packet.bytes.size() > kMaxPacket) return false;
-  const uint32_t size = static_cast<uint32_t>(packet.bytes.size());
-  packet.bytes.insert(packet.bytes.begin(), sizeof(size), 0);
+  // Drop obsolete audio during authentication. File senders instead wait for
+  // the data pipe, leaving the control and audio paths free to make progress.
+  if (lane && packet.audio && !lane->Connected()) return false;
+  if (packet.file + packet.audio > kMaxPacket) return false;
+  packet.bytes.reserve(sizeof(uint32_t) + packet.file + packet.audio + 128);
+  packet.bytes.resize(sizeof(uint32_t));
+  nlohmann::json::to_cbor(message, packet.bytes);
+  const size_t payload = packet.bytes.size() - sizeof(uint32_t);
+  if (!payload || payload > kMaxPacket) return false;
+  const uint32_t size = static_cast<uint32_t>(payload);
   std::memcpy(packet.bytes.data(), &size, sizeof(size));
   return lane ? lane->Queue(std::move(packet), 0) : Queue(std::move(packet), expected_generation);
 }
 
 bool LocalHostChannel::Queue(Packet packet, uint64_t expected_generation) {
   std::unique_lock lock(mutex_);
-  const auto alive = [&] {
-    return !retired_ && WaitForSingleObject(stop_, 0) == WAIT_TIMEOUT &&
-        (connected_ || (lane_key_ && !ever_connected_)) &&
-        (!expected_generation || expected_generation == generation_);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  const auto stopped = [&] {
+    return retired_ || WaitForSingleObject(stop_, 0) != WAIT_TIMEOUT ||
+           (expected_generation && expected_generation != generation_);
   };
-  if (!alive()) return false;
+  if (lane_key_ && packet.file && !connected_)
+    space_.wait_until(lock, deadline, [&] { return connected_ || stopped(); });
+  if (!connected_ || stopped()) return false;
   if (packet.audio && lane_key_) {
     // Bound latency independently of the file queue. One slot per 10 ms frame.
     if (audio_.size() >= 8) audio_.pop_front();
     audio_.push_back(std::move(packet));
   } else {
     const auto space = [&] { return outgoing_bytes_ + packet.bytes.size() <= kMaxQueue; };
-    if (!space() && (!lane_key_ || !space_.wait_for(lock, std::chrono::seconds(1),
-        [&] { return !alive() || space(); }) || !alive())) return false;
+    if (!space() && (!lane_key_ || !space_.wait_until(lock, deadline,
+        [&] { return !connected_ || stopped() || space(); }) || !connected_ || stopped())) return false;
     outgoing_bytes_ += packet.bytes.size();
     outgoing_.push_back(std::move(packet));
   }
@@ -195,6 +204,7 @@ std::vector<nlohmann::json> LocalHostChannel::Receive() {
     std::lock_guard lock(mutex_);
     result.swap(incoming_);
     incoming_bytes_ = 0;
+    if (read_paused_) SetEvent(wake_);
     lane = data_pipe_;
   }
   if (lane) {
@@ -214,6 +224,13 @@ bool LocalHostChannel::QueueIncoming(nlohmann::json message, size_t size) {
   const auto packet = Describe(message);
   if (lane_key_ && !packet.audio && !packet.file) return false;
   std::lock_guard lock(mutex_);
+  // Respond on the pipe worker so simultaneous first file sends never wait
+  // for either UI thread. Early requests still follow rtc_available in order.
+  if (!lane_key_ && data_key_ && message.contains("op") && message["op"] == "bulk_open" &&
+      message.contains("attachment") && message["attachment"] == data_key_) {
+    StartDataLocked();
+    return true;
+  }
   if (incoming_bytes_ + size > kMaxQueue) return false;
   if (packet.audio || packet.file) {
     auto& totals = totals_[{packet.session, packet.epoch}];
@@ -250,7 +267,7 @@ void LocalHostChannel::SetConnected(bool connected) {
       static std::atomic<uint64_t> next{
           static_cast<uint64_t>(std::chrono::system_clock::now().time_since_epoch().count())};
       generation_ = ++next;
-      ever_connected_ = true;
+      read_paused_ = false;
     } else {
       outgoing_.clear(); audio_.clear(); outgoing_bytes_ = 0;
       incoming_.clear(); incoming_bytes_ = 0;
@@ -317,7 +334,7 @@ void LocalHostChannel::Run() {
           SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
     }
     if (pipe.value == INVALID_HANDLE_VALUE) {
-      WaitForSingleObject(stop_, 250);
+      WaitForSingleObject(stop_, lane_key_ ? 25 : 250);
       continue;
     }
     std::string auth_error;
@@ -393,6 +410,12 @@ void LocalHostChannel::Pump(HANDLE pipe) {
       progress = true;
     } else if (reading && GetLastError() != ERROR_IO_INCOMPLETE) break;
     if (!reading) {
+      // A partial frame plus one more read can complete multiple packets.
+      // Reserve their entire byte count and keep pumping writes while paused.
+      std::lock_guard lock(mutex_);
+      read_paused_ = incoming_bytes_ + input.size() + buffer.size() > kMaxQueue;
+    }
+    if (!reading && !read_paused_) {
       ResetEvent(read.hEvent);
       if (ReadFile(pipe, buffer.data(), static_cast<DWORD>(buffer.size()), &count, &read)) {
         if (!received(count)) break;

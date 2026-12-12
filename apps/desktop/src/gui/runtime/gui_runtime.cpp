@@ -383,9 +383,27 @@ bool GuiRuntime::UsesHostMirror(const std::string& id) const {
 int GuiRuntime::StartDeviceRegistration(const std::string& diagnostics, const std::string& announcements) {
   auto registration = std::make_shared<DeviceRegistration>(*this, peer_events_);
   registration_.store(registration);
-  return registration->Start(diagnostics, announcements);
+  const int result = registration->Start(diagnostics, announcements);
+  if (result != 0) registration_.store(nullptr);
+  return result;
 }
 #endif
+
+bool GuiRuntime::ApplyConnectionParams(const MiniRtcConnectionParams& params) {
+  if (peer_ && PeerUpdateConnectionParams(peer_, params) != 0) return false;
+#ifdef _WIN32
+  // A prepared endpoint already has a settings snapshot. Active negotiations
+  // retain their codec and transport until the next connection.
+  for (const auto& [id, events] : endpoint_peers_)
+    if (!events->endpoint_started_ &&
+        MiniRtcUpdateConnectionParams(events->BoundPeer(nullptr), &params) != 0) return false;
+#endif
+  preferred_video_codec_ = params.video_codec;
+  params_.hardware_acceleration = params.hardware_acceleration;
+  params_.turn_mode = params.turn_mode;
+  params_.desktop_encoding_mode = params.desktop_encoding_mode;
+  return true;
+}
 
 int GuiRuntime::CreateConnectionPeer() {
   // A managed GUI uses the service registration for its cloud endpoint.
@@ -601,7 +619,12 @@ int GuiRuntime::CreateConnectionPeer() {
     const auto utf8 = announcement_cache.u8string();
     MiniRtcSetAnnouncementCacheDirectory(peer_, std::string(utf8.begin(), utf8.end()).c_str());
     const int ret = MiniRtcInit(peer_);
-    if (ret == 0) LOG_INFO("Peer initialization finished");
+    if (ret == 0) {
+      LOG_INFO("Peer initialization finished");
+    } else {
+      CloseConnectionPeer();
+      signal_status_ = MiniRtcSignalFailed;
+    }
     return ret;
   }
   LOG_ERROR("Create peer instance failed");

@@ -168,9 +168,9 @@ void FileTransferManager::ProcessQueue(std::shared_ptr<RemoteSession> props) {
           auto callback = events->EnterCallback();
           if (!callback || !events->DataAllowed()) return -1;
           const auto wire_id = events->WireId(file.remote_id);
-          return PeerSendReliableDataFrameToPeer(
-              peer, data, size, file.file_label.c_str(),
-              wire_id.data(), wire_id.size());
+          const int result = PeerSendReliableDataFrameToPeer(
+              peer, data, size, file.file_label.c_str(), wire_id.data(), wire_id.size());
+          return result == MiniRtcSendWouldBlock ? file_transfer::kRetryLater : result;
         }, file_transfer::Session::Progress{}, file_transfer::Options{false, false, 0, true});
     state.file_sent_bytes_ = 0; state.file_total_bytes_ = 0; state.file_send_rate_bps_ = 0;
     state.current_file_id_ = id;

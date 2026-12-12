@@ -5445,7 +5445,7 @@ void GuiApplication::SetStreamKeyboardFocus(StreamView& view, bool focused, int 
       session->last_focused_stream_ = session == props;
     props->clipboard_focused_ = props->control_mouse_;
   }
-  clipboard_.SetInputCaptured(props->control_mouse_);
+  clipboard_.SetInputCaptured(props->control_mouse_ ? props : nullptr);
   if (props->control_mouse_) clipboard_.HandleLocalUpdate();
 }
 
@@ -7911,12 +7911,7 @@ void GuiApplication::ApplySettingsFromConfig(bool reconnect) {
     params.desktop_encoding_mode = config_center_->GetDesktopEncodingMode();
     if (params.video_codec != preferred_video_codec_ || params.turn_mode != params_.turn_mode ||
         params.desktop_encoding_mode != params_.desktop_encoding_mode) {
-      // Keep the outgoing peer template in sync with the listener.
-      if (!peer_ || PeerUpdateConnectionParams(peer_, params) == 0) {
-        preferred_video_codec_ = params.video_codec;
-        params_.turn_mode = params.turn_mode;
-        params_.desktop_encoding_mode = params.desktop_encoding_mode;
-      } else {
+      if (!ApplyConnectionParams(params)) {
         LOG_ERROR("Failed to apply connection settings without reconnecting");
       }
     }
@@ -8904,7 +8899,7 @@ void GuiApplication::ReleaseControl(bool preserve_local_ui) {
   ui_->next_pointer_send = {};
   if (ui_->releasing_input) return;
   ui_->releasing_input = true;
-  clipboard_.SetInputCaptured(false);
+  clipboard_.SetInputCaptured(nullptr);
   focus_on_stream_window_ = false;
   const auto gallery_target = ui_->gallery_control_id;
   devices_.StopKeyboardCapturer();
@@ -9516,7 +9511,7 @@ void GuiApplication::GalleryAction(const std::string& action,
     props->control_mouse_ = true;
     props->enable_mouse_control_ = true;
     props->clipboard_focused_ = true;
-    clipboard_.SetInputCaptured(true);
+    clipboard_.SetInputCaptured(props);
     clipboard_.HandleLocalUpdate();
     // The gallery window FocusScope owns keyboard input. Native capture stays
     // off so local toolbar/menu events never leak into this remote session.
@@ -10487,10 +10482,9 @@ void GuiApplication::SyncGallery() {
           demand.max_bitrate_bps = 0;
           if (props->wall_managed_ && demand.fps > 0) {
             bandwidth = {
-                gallery::PreviewBandwidthDemand::Estimate(
-                    demand.width, demand.height,
-                    demand.fps == 60 ? demand.frame_rate : demand.fps,
-                    static_cast<MiniRtcVideoQuality>(demand.quality)),
+                demand.width, demand.height,
+                demand.fps == 60 ? std::max(1, demand.frame_rate) : demand.fps,
+                static_cast<MiniRtcVideoQuality>(demand.quality),
                 stream_visible || (visible && ui_->gallery_focus == gallery_id)};
           }
         }
@@ -10504,7 +10498,7 @@ void GuiApplication::SyncGallery() {
   for (const auto& props : legacy_refreshes)
     RequestDisplayKeyFrame(*props, props->selected_display_.load());
   for (size_t i = 0; i < pending_previews.size(); ++i) {
-    if (bandwidth_demands[i].desired_bps == 0) continue;
+    if (bandwidth_demands[i].fps == 0) continue;
     auto& demand = pending_previews[i].demand;
     // Quantize down to avoid resending subscriptions for sub-kbit rounding.
     const int bitrate = allocations[i] / 1000 * 1000;

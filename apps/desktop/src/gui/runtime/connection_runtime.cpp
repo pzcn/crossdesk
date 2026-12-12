@@ -574,12 +574,11 @@ int GuiRuntime::ForceSignalReconnect(bool register_device) {
   if (register_device && !peer_events_->Login().RequestRegistration()) return -1;
   signal_retry_at_ = {};
 #ifdef _WIN32
-  if (auto registration = registration_.load()) {
-    registration->Reconnect();
-    return 0;
-  }
-#endif
+  const auto registration = registration_.load();
+  const int result = registration ? registration->Reconnect() : PeerReconnectSignal(peer_);
+#else
   const int result = PeerReconnectSignal(peer_);
+#endif
   if (register_device && result != 0) peer_events_->Login().CancelRegistration();
   return result;
 }
@@ -1101,7 +1100,11 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
     if (peer_to_init) {
       LOG_INFO("Create peer instance successful");
       LOG_DEBUG("Local peer id: [{}]", local_id);
-      MiniRtcInit(peer_to_init);
+      if (MiniRtcInit(peer_to_init) != 0) {
+        LOG_ERROR("Failed to initialize viewer signaling");
+        if (auto session = FindRemoteSession(remote_id)) CloseRemoteSession(session);
+        return -1;
+      }
       LOG_INFO("Peer initialization finished");
     }
   }

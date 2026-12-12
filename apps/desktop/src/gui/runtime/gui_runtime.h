@@ -204,6 +204,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   void HandlePresenceProbeTimeout();
   bool HasActiveSession();
   bool HasRegistration() const;
+  bool ApplyConnectionParams(const MiniRtcConnectionParams& params);
   int SendRegistrationMessage(const char* data, size_t size);
   void HandleServerControllerDisconnected(const std::string& remote_id,
                                           const char* reason);
@@ -353,7 +354,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool managed_host_frontend_ = false;
   bool UsesHostMirror(const std::string& id) const;
 #ifdef _WIN32
-  enum class EndpointState { Preparing, Prepared, Active };
+  enum class EndpointState { Prepared, Active };
   struct EndpointRoute {
     uint64_t epoch;
     EndpointState state;
@@ -378,14 +379,15 @@ class GuiRuntime : protected gui_detail::GuiState {
   static int SendEndpointSignal(const char* wire, size_t size, void* context);
   bool HandleEndpointMessage(const nlohmann::json& message);
   void ResetEndpointRoutes();
-  // Mutated by the owning UI thread, read by transport workers under remote_sessions_mutex_.
+  // UI thread owns the map. Mutations take remote_sessions_mutex_ exclusively
+  // so ControllerEventsLocked can look up a peer on transport workers.
   std::map<std::string, std::shared_ptr<PeerEventHandler>> endpoint_peers_;
   void TickEndpointPeers();
   bool CreateEndpointPeer(const std::string& id, uint64_t epoch, const std::string& device);
   void DeliverEndpointInput(EndpointInput input);
-  void RetireEndpointPeer(const std::string& id);
+  void RetireEndpointPeer(const std::string& id, bool aborted = false);
   void ResetEndpointPeers();
-  void EndpointClosed(const std::string& id, uint64_t epoch);
+  void EndpointClosed(const std::string& id, uint64_t epoch, bool aborted);
   void UpdateEndpointReadiness();
   void CountEndpointPayload(const std::string& id, uint64_t epoch, bool tx, bool audio, size_t bytes);
 #endif

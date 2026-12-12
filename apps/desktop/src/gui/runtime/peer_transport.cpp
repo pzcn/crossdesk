@@ -6,6 +6,7 @@
 
 #include "runtime/peer_transport.h"
 #include <file_transfer_format.h>
+#include <memory>
 
 #ifdef _WIN32
 #include <map>
@@ -19,35 +20,34 @@ using LocalSender = std::function<bool(Json)>;
 Json Bytes(const char* data, size_t size) {
   return Json::binary(std::vector<uint8_t>(data, data + size));
 }
-#ifdef _WIN32
-std::mutex routes_mutex;
 struct LocalRoute {
   std::function<bool(const std::string&)> mirrored;
   LocalSender send;
   PeerPayloadObserver native_sent;
 };
-std::map<MiniRtcPeerPtr*, LocalRoute> routes;
-LocalSender FindLocalSender(MiniRtcPeerPtr* peer, const char* id = nullptr, size_t size = 0) {
+#ifdef _WIN32
+std::mutex routes_mutex;
+std::map<MiniRtcPeerPtr*, std::shared_ptr<const LocalRoute>> routes;
+std::shared_ptr<const LocalRoute> FindRoute(MiniRtcPeerPtr* peer) {
   std::lock_guard lock(routes_mutex);
-  const auto found = routes.find(peer);
-  if (found == routes.end() || !found->second.send || (id && !found->second.mirrored(std::string(id, size)))) return {};
-  return found->second.send;
-}
-void CountSend(MiniRtcPeerPtr* peer, const char* id, size_t length, bool audio, size_t bytes) {
-  std::lock_guard lock(routes_mutex);
-  const auto route = routes.find(peer);
-  if (route != routes.end() && route->second.native_sent) route->second.native_sent(std::string(id, length), audio, bytes);
+  const auto it = routes.find(peer);
+  return it == routes.end() ? nullptr : it->second;
 }
 #else
-void CountSend(MiniRtcPeerPtr*, const char*, size_t, bool, size_t) {}
-LocalSender FindLocalSender(MiniRtcPeerPtr*, const char* = nullptr, size_t = 0) { return {}; }
+std::shared_ptr<const LocalRoute> FindRoute(MiniRtcPeerPtr*) { return {}; }
 #endif
+LocalSender FindLocalSender(MiniRtcPeerPtr* peer, const char* id = nullptr, size_t size = 0) {
+  const auto route = FindRoute(peer);
+  if (!route || !route->send || (id && !route->mirrored(std::string(id, size)))) return {};
+  return route->send;
+}
 }
 #ifdef _WIN32
 void BindLocalPeer(MiniRtcPeerPtr* peer, std::function<bool(const std::string&)> mirrored,
                    std::function<bool(Json)> send, PeerPayloadObserver observer) {
   std::lock_guard lock(routes_mutex);
-  routes[peer] = {std::move(mirrored), std::move(send), std::move(observer)};
+  routes[peer] = std::make_shared<LocalRoute>(
+      LocalRoute{std::move(mirrored), std::move(send), std::move(observer)});
 }
 void UnbindLocalPeer(MiniRtcPeerPtr* peer) {
   std::lock_guard lock(routes_mutex);
@@ -56,7 +56,7 @@ void UnbindLocalPeer(MiniRtcPeerPtr* peer) {
 bool IsLocalPeer(MiniRtcPeerPtr* peer) {
   std::lock_guard lock(routes_mutex);
   const auto it = routes.find(peer);
-  return it != routes.end() && bool(it->second.send);
+  return it != routes.end() && bool(it->second->send);
 }
 #else
 void BindLocalPeer(MiniRtcPeerPtr*, std::function<bool(const std::string&)>, std::function<bool(Json)>, PeerPayloadObserver) {}
@@ -66,24 +66,26 @@ bool IsLocalPeer(MiniRtcPeerPtr*) { return false; }
 
 int PeerSendReliableDataFrameToPeer(MiniRtcPeerPtr* peer, const char* data,
     size_t size, const char* stream, const char* id, size_t id_size) {
-  if (auto send = FindLocalSender(peer, id, id_size)) {
-    if (!data || !size || !stream || !id || !id_size) return -1;
-    return send({{"op", "data"}, {"id", std::string(id, id_size)},
-                 {"stream", stream}, {"bytes", Bytes(data, size)}}) ? 0 : -1;
-  }
+  if (!data || !size || !stream || !*stream || !id || !id_size) return -1;
+  const auto route = FindRoute(peer);
+  if (route && route->send && route->mirrored(std::string(id, id_size)))
+    return route->send({{"op", "data"}, {"id", std::string(id, id_size)},
+                        {"stream", stream}, {"bytes", Bytes(data, size)}}) ? 0 : -1;
   const int result = MiniRtcSendReliableDataFrameToPeer(peer, data, size, stream, id, id_size);
-  if (result == 0 && stream && IsFilePayload(stream, data, size)) CountSend(peer, id, id_size, false, size);
+  if (result == 0 && route && route->native_sent && IsFilePayload(stream, data, size))
+    route->native_sent(std::string(id, id_size), false, size);
   return result;
 }
 int PeerSendAudioFrameToPeer(MiniRtcPeerPtr* peer, const MiniRtcAudioFrame* frame,
     const char* stream, const char* id, size_t size) {
-  if (auto send = FindLocalSender(peer, id, size)) {
-    if (!frame || !frame->data || !frame->size || !stream || !id || !size) return -1;
-    return send({{"op", "audio"}, {"id", std::string(id, size)},
-        {"stream", stream}, {"bytes", Bytes(frame->data, frame->size)}}) ? 0 : -1;
-  }
+  if (!frame || !frame->data || !frame->size || !stream || !*stream || !id || !size) return -1;
+  const auto route = FindRoute(peer);
+  if (route && route->send && route->mirrored(std::string(id, size)))
+    return route->send({{"op", "audio"}, {"id", std::string(id, size)},
+                        {"stream", stream}, {"bytes", Bytes(frame->data, frame->size)}}) ? 0 : -1;
   const int result = MiniRtcSendAudioFrameToPeer(peer, frame, stream, id, size);
-  if (result == 0 && frame) CountSend(peer, id, size, true, frame->size);
+  if (result == 0 && route && route->native_sent)
+    route->native_sent(std::string(id, size), true, frame->size);
   return result;
 }
 int PeerSendVideoFrameToPeer(MiniRtcPeerPtr* peer, const MiniRtcVideoFrame* frame,

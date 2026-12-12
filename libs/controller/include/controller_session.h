@@ -69,7 +69,7 @@ struct SessionOptions {
 // regularly. Library callbacks only enqueue bounded events or copy one frame.
 class ControllerSession {
 public:
-  ControllerSession() { network_.rtt_ms = -1; }
+  ControllerSession() = default;
   ~ControllerSession();
   void Connect(SessionOptions options, std::string device,
                std::string password);
@@ -165,7 +165,7 @@ private:
   int callback_display_ = 0;
   bool first_frame_received_ = false;
   FirstFrameRetry first_frame_retry_;
-  MiniRtcNetTrafficStats network_{};
+  MiniRtcNetTrafficStats network_ = MiniRtcEmptyNetTrafficStats();
   MiniRtcTraversalMode traversal_ = MiniRtcTraversalUnknown;
   LatestFrame frames_;
   bool audio_enabled_ = false;

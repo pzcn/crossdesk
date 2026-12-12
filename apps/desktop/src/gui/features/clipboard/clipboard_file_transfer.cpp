@@ -130,9 +130,9 @@ void ClipboardFileTransfer::CancelReceive(uint32_t token) {
   wake_.notify_all();
 }
 
-bool ClipboardFileTransfer::SendPacket(uint8_t type, uint32_t token, const char* data, size_t size) {
+int ClipboardFileTransfer::SendPacket(uint8_t type, uint32_t token, const char* data, size_t size) {
   if (worker_generation_.load() != generation_.load() && type != kCancel && type != kReject)
-    return false;
+    return -1;
   std::string packet(kHeader, '\0');
   packet[0] = static_cast<char>(type);
   for (int i = 0; i < 4; ++i) packet[i + 1] = static_cast<char>(token >> (i * 8));
@@ -192,7 +192,7 @@ void ClipboardFileTransfer::StartCopy(const std::vector<std::string>& paths) {
   for (const auto& item : items_)
     if (progress_) progress_(item.id, item.name, item.size, 0, file_transfer::Status::Idle);
   send_activity_ = Clock::now();
-  if (!SendPacket(kOffer, send_token_, offer.data(), offer.size()))
+  if (SendPacket(kOffer, send_token_, offer.data(), offer.size()) != 0)
     ResetOutgoing(file_transfer::Status::Failed);
 }
 
@@ -205,7 +205,7 @@ void ClipboardFileTransfer::StartNext() {
   const auto& item = items_[next_++];
   outgoing_ = std::make_unique<file_transfer::Session>(
       [this](const char*, const char* data, size_t size) {
-        return SendPacket(kChunk, send_token_, data, size) ? 0 : -1;
+        return SendPacket(kChunk, send_token_, data, size);
       }, file_transfer::Session::Progress{}, file_transfer::Options{false, false, 0, true});
   if (!outgoing_->Start(PathFromUtf8(item.path), item.name, Clock::now(), item.id) ||
       outgoing_->Snapshot().total != item.size) {
@@ -246,7 +246,7 @@ void ClipboardFileTransfer::StartReceive(uint32_t token) {
   }
   incoming_ = std::make_unique<file_transfer::Session>(
       [this](const char*, const char* bytes, size_t length) {
-        return SendPacket(kAck, receive_token_, bytes, length) ? 0 : -1;
+        return SendPacket(kAck, receive_token_, bytes, length);
       }, [this](const auto& name, double fraction, bool sending, const std::string& path) {
         if (!sending && fraction == 1 && !path.empty()) received_[completed_id_] = path;
       }, file_transfer::Options{false, true, 1, true},
@@ -265,7 +265,7 @@ void ClipboardFileTransfer::StartReceive(uint32_t token) {
       });
   incoming_->SetDirectory(files_->directory);
   receive_activity_ = Clock::now();
-  if (!SendPacket(kReady, token)) {
+  if (SendPacket(kReady, token) != 0) {
     FinishReceive(file_transfer::ReceiveStatus::Failed); ResetIncoming();
   }
 }

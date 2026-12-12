@@ -153,8 +153,7 @@ void ControllerSession::Connect(SessionOptions options, std::string device,
     stopping_ = false;
     overflow_ = false;
     events_.clear();
-    network_ = {};
-    network_.rtt_ms = -1;
+    network_ = MiniRtcEmptyNetTrafficStats();
     traversal_ = MiniRtcTraversalUnknown;
     callback_generation_ = ++generation_;
     callback_display_ = options_.display;

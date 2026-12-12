@@ -3,11 +3,21 @@
 #include <algorithm>
 
 #include "rd_log.h"
-#include "session_signaling.h"
+#include "device_registration.h"
 #include "runtime/gui_runtime.h"
 
 namespace crossdesk {
 using Json = nlohmann::json;
+
+namespace {
+// The signaling worker never waits for GUI preparation. The host tick
+// resolves expired requests even when the desktop is unresponsive.
+constexpr auto kGuiPrepareTimeout = std::chrono::milliseconds(800);
+}  // namespace
+
+void IdSessionRouter::Report(uint64_t epoch, MiniRtcSessionEvent event) {
+  if (auto registration = runtime_.registration_.load()) registration->Report(epoch, event);
+}
 
 bool IdSessionRouter::HasSessions() const {
   std::lock_guard lock(mutex_);
@@ -26,11 +36,11 @@ bool IdSessionRouter::OwnsHost(const std::string& id, uint64_t epoch) const {
   return it != routes_.end() && it->second.state == State::Host && it->second.epoch == epoch;
 }
 
-void IdSessionRouter::CloseHost(const std::string& id, uint64_t epoch) {
+void IdSessionRouter::CloseHost(const std::string& id, uint64_t epoch, bool aborted) {
   std::lock_guard lock(mutex_);
   const auto it = routes_.find(id);
   if (it != routes_.end() && it->second.state == State::Host && it->second.epoch == epoch) {
-    it->second.binding->Observe(MiniRtcSessionClosed);
+    Report(epoch, aborted ? MiniRtcSessionAborted : MiniRtcSessionClosed);
     routes_.erase(it);
   }
 }
@@ -39,7 +49,7 @@ void IdSessionRouter::ObserveHost(const std::string& id, uint64_t epoch, MiniRtc
   std::lock_guard lock(mutex_);
   const auto it = routes_.find(id);
   if (it != routes_.end() && it->second.state == State::Host && it->second.epoch == epoch)
-    it->second.binding->Observe(event);
+    Report(epoch, event);
 }
 
 int IdSessionRouter::SendHost(const std::string& id, uint64_t epoch, const char* data, size_t size) {
@@ -49,9 +59,19 @@ int IdSessionRouter::SendHost(const std::string& id, uint64_t epoch, const char*
   return runtime_.SendRegistrationMessage(data, size);
 }
 
-std::deque<IdSessionRouter::Event> IdSessionRouter::TakeEvents() {
-  std::deque<Event> result;
+std::vector<IdSessionRouter::Event> IdSessionRouter::TakeEvents() {
+  std::vector<Event> result;
   std::lock_guard lock(mutex_);
+  // A completed prepare can leave a stale deadline. At worst it causes one
+  // extra scan, without polling all established sessions on every UI tick.
+  if (const auto now = Clock::now(); now >= next_deadline_) {
+    next_deadline_ = Clock::time_point::max();
+    for (auto& [id, route] : routes_) {
+      if (route.state != State::Preparing) continue;
+      if (now >= route.deadline) FallBackLocked(id, route, "timeout");
+      else next_deadline_ = std::min(next_deadline_, route.deadline);
+    }
+  }
   result.swap(events_);
   return result;
 }
@@ -63,7 +83,7 @@ void IdSessionRouter::Announce() {
   if (!attachment_ || pipe_ != pipe) {
     if (attachment_) DropGuiRoutesLocked();
     pipe_ = pipe;
-    attachment_ = ++next_epoch_;
+    attachment_ = ++next_attachment_;
     ready_device_.clear();
   }
   runtime_.local_host_->EnableDataPipe(pipe);
@@ -71,92 +91,118 @@ void IdSessionRouter::Announce() {
       {{"op", "rtc_available"}, {"attachment", attachment_}, {"data_attachment", pipe}}, pipe);
 }
 
-bool IdSessionRouter::Admit(const minirtc::SessionNegotiation& setup,
-                            const std::shared_ptr<minirtc::SignalingSession>& binding) {
-  if (!binding) return false;
-  return Dispatch(setup.remote,
-                  {{"type", "start"},
-                   {"transmission_id", setup.transmission},
-                   {"remote_user_id", setup.remote},
-                   {"ice", setup.ice}},
-                  binding);
+bool IdSessionRouter::SendGuiLocked(const EndpointInput& input, uint64_t previous) {
+  // Only the GUI boundary needs the version-2 IPC envelope. Host-owned
+  // sessions pass the original MiniRTC payload straight to their endpoint.
+  Json signal;
+  if (input.type == MiniRtcSessionMessage) {
+    signal = Json::parse(input.data, nullptr, false);
+    if (!signal.is_object()) return false;
+  } else {
+    const bool start = input.type == MiniRtcSessionStart;
+    signal = {{"type", start ? "start" : "end"}, {"remote_user_id", input.id},
+              {"transmission_id", input.device}};
+    if (start) signal["ice"] = Json::parse(input.data);
+  }
+  Json frame{{"op", "rtc_input"}, {"id", input.id}, {"epoch", input.epoch},
+             {"attachment", attachment_}, {"signal", std::move(signal)}};
+  if (previous) frame["previous_epoch"] = previous;
+  return runtime_.local_host_->Send(frame, pipe_);
 }
 
-bool IdSessionRouter::Route(const std::string& id, Json signal) {
-  return Dispatch(id, std::move(signal), {});
-}
-
-bool IdSessionRouter::Dispatch(const std::string& id, Json signal,
-                               const std::shared_ptr<minirtc::SignalingSession>& admission) {
-  if (id.empty() || id.size() > 128) return false;
-  const bool join = bool(admission);
-  const auto device = signal.value("transmission_id", "");
+void IdSessionRouter::AbortPrepareLocked(const std::string& id, uint64_t epoch) {
   auto& channel = *runtime_.local_host_;
-  std::unique_lock lock(mutex_);
-  const auto registration = registration_generation_;
-  const auto attachment = attachment_;
-  const auto pipe = pipe_;
-  auto it = routes_.find(id);
-  if (!join && (it == routes_.end() || it->second.device != device)) return false;
-  if (join && it == routes_.end() && !resetting_ && attachment && ready_device_ == device &&
-      channel.Connected() && channel.Generation() == pipe) {
-    const auto epoch = ++next_epoch_;
-    routes_.emplace(id, RouteEntry{epoch, attachment, State::Preparing, device, {}});
-    Json prepare{{"op", "rtc_prepare"}, {"id", id}, {"attachment", attachment}, {"epoch", epoch}};
-    if (channel.Send(prepare, pipe)) {
-      changed_.wait_for(lock, std::chrono::seconds(1), [&] {
-        const auto r = routes_.find(id);
-        return resetting_ || r == routes_.end() || r->second.epoch != epoch ||
-               r->second.state == State::Prepared;
-      });
-    }
-    if (registration != registration_generation_) return false;
-    it = routes_.find(id);
-    if (it != routes_.end() && it->second.epoch != epoch) return false;
-    if (it != routes_.end() && (it->second.state != State::Prepared || attachment_ != attachment)) {
-      routes_.erase(it);
-      it = routes_.end();
-      prepare["op"] = "rtc_abort";
-      if (!channel.Send(prepare, pipe) && channel.Generation() == pipe) channel.Reconnect();
+  if (!channel.Send({{"op", "rtc_abort"}, {"id", id}, {"epoch", epoch},
+                     {"attachment", attachment_}}, pipe_) && channel.Generation() == pipe_)
+    channel.Reconnect();
+}
+
+void IdSessionRouter::FallBackLocked(const std::string& id, RouteEntry& route, const char* reason) {
+  if (route.state != State::Preparing) return;
+  if (attachment_) AbortPrepareLocked(id, route.epoch);
+  route.state = State::Host;
+  for (auto& input : route.pending) events_.emplace_back(std::move(input));
+  route.pending.clear();
+  LOG_INFO("ID admission owner=host epoch={} fallback={}", route.epoch, reason);
+}
+
+void IdSessionRouter::PreparedLocked(const std::string& id, RouteEntry& route) {
+  if (Clock::now() >= route.deadline) return FallBackLocked(id, route, "timeout");
+  if (!SendGuiLocked(route.pending.front()))
+    return FallBackLocked(id, route, "start_failed");
+  // Once start has been queued only the GUI may negotiate this generation.
+  route.state = State::Gui;
+  for (size_t i = 1; i < route.pending.size(); ++i) {
+    if (!SendGuiLocked(route.pending[i])) {
+      if (runtime_.local_host_->Generation() == pipe_) runtime_.local_host_->Reconnect();
+      break;
     }
   }
-  if (it != routes_.end() && it->second.state != State::Host) {
-    if (it->second.attachment != attachment || it->second.state == State::Preparing ||
-        (!join && it->second.state != State::Gui))
-      return false;
-    const auto previous = it->second.epoch;
-    const bool first = it->second.state == State::Prepared;
-    const auto epoch = join && !first ? ++next_epoch_ : previous;
-    Json frame{{"op", "rtc_input"},
-               {"id", id},
-               {"epoch", epoch},
-               {"attachment", attachment},
-               {"signal", signal}};
-    if (previous != epoch) frame["previous_epoch"] = previous;
-    if (channel.Send(frame, pipe)) {
-      if (join) {
-        admission->Activate();
-        it->second = {epoch, attachment, State::Gui, device, admission};
-        LOG_INFO("ID admission owner=gui epoch={}", epoch);
+  route.pending.clear();
+  LOG_INFO("ID admission owner=gui epoch={}", route.epoch);
+}
+
+bool IdSessionRouter::Route(const MiniRtcSessionSignal& input) {
+  EndpointInput signal{input.remote_id, input.session_id, input.type, input.local_id,
+                       std::string(input.data ? input.data : "", input.size)};
+  const auto& id = signal.id;
+  const auto& device = signal.device;
+  const auto epoch = input.session_id;
+
+  std::lock_guard lock(mutex_);
+  auto& channel = *runtime_.local_host_;
+  auto it = routes_.find(id);
+  if (input.type == MiniRtcSessionStart) {
+    if (it != routes_.end() && it->second.state == State::Gui) {
+      // A rejoin replaces the GUI's previous generation in place.
+      if (!SendGuiLocked(signal, it->second.epoch)) {
+        if (channel.Generation() == pipe_) channel.Reconnect();
+        return false;
       }
+      it->second.epoch = epoch;
+      LOG_INFO("ID admission owner=gui epoch={}", epoch);
       return true;
     }
-    if (!first) {
-      if (channel.Generation() == pipe) channel.Reconnect();
-      return false;  // Already committed. A failed send cannot create another owner.
+    const bool host = it != routes_.end() && it->second.state == State::Host;
+    if (it != routes_.end() && it->second.state == State::Preparing)
+      AbortPrepareLocked(id, it->second.epoch);
+    auto& route = routes_.insert_or_assign(id, RouteEntry{epoch, State::Host, device}).first->second;
+    if (!host && !resetting_ && attachment_ && ready_device_ == device && channel.Connected() &&
+        channel.Send({{"op", "rtc_prepare"}, {"id", id}, {"attachment", attachment_}, {"epoch", epoch}},
+                     pipe_)) {
+      route.state = State::Preparing;
+      route.deadline = Clock::now() + kGuiPrepareTimeout;
+      next_deadline_ = std::min(next_deadline_, route.deadline);
+      route.pending_bytes = input.size;
+      route.pending.push_back(std::move(signal));
+      return true;
     }
-    if (!channel.Send({{"op", "rtc_abort"}, {"id", id}, {"epoch", epoch}, {"attachment", attachment}},
-                      pipe) &&
-        channel.Generation() == pipe)
-      channel.Reconnect();
-    routes_.erase(it);
+    LOG_INFO("ID admission owner=host epoch={}", epoch);
+  } else {
+    if (it == routes_.end() || it->second.device != device || it->second.epoch != epoch) return false;
+    auto& route = it->second;
+    if (route.state == State::Preparing) {
+      if (input.type == MiniRtcSessionEnd) {
+        AbortPrepareLocked(id, epoch);
+        Report(epoch, MiniRtcSessionClosed);
+        routes_.erase(it);
+        return true;
+      }
+      // Preserve order without an unbounded queue of early candidates.
+      route.pending_bytes += input.size;
+      if (Clock::now() < route.deadline && route.pending.size() < 64 &&
+          route.pending_bytes <= 1024 * 1024) {
+        route.pending.push_back(std::move(signal));
+        return true;
+      }
+      FallBackLocked(id, route, "prepare_limit");
+    } else if (route.state == State::Gui) {
+      if (SendGuiLocked(signal)) return true;
+      if (channel.Generation() == pipe_) channel.Reconnect();
+      return false;
+    }
   }
-  if (join) {
-    admission->Activate();
-    it =
-        routes_.insert_or_assign(id, RouteEntry{++next_epoch_, 0, State::Host, device, admission}).first;
-  }
-  events_.emplace_back(EndpointInput{id, it->second.epoch, std::move(signal)});
+  events_.emplace_back(std::move(signal));
   return true;
 }
 
@@ -171,38 +217,36 @@ void IdSessionRouter::DetachGui(bool notify_gui) {
 void IdSessionRouter::DropGuiRoutesLocked() {
   ready_device_.clear();
   attachment_ = pipe_ = 0;
-  std::erase_if(routes_, [&](const auto& entry) {
-    const auto& [id, route] = entry;
-    if (route.state == State::Host) return false;
-    if (route.state == State::Gui && !resetting_) {
-      route.binding->Disconnect();
-      route.binding->Observe(MiniRtcSessionClosed);
+  for (auto it = routes_.begin(); it != routes_.end();) {
+    auto& [id, route] = *it;
+    if (route.state == State::Preparing) FallBackLocked(id, route, "detached");
+    if (route.state == State::Gui) {
+      if (!resetting_) Report(route.epoch, MiniRtcSessionAborted);
+      it = routes_.erase(it);
+    } else {
+      ++it;
     }
-    return true;
-  });
-  changed_.notify_all();
+  }
 }
 
 void IdSessionRouter::Reset() {
   std::lock_guard lock(mutex_);
-  ++registration_generation_;
   routes_.clear();
+  next_deadline_ = Clock::time_point::max();
   events_.clear();
   ready_device_.clear();
   attachment_ = pipe_ = 0;
   resetting_ = false;
-  changed_.notify_all();
 }
 
 void IdSessionRouter::RegistrationClosed() {
   std::lock_guard lock(mutex_);
   events_.emplace_back(std::monostate{});
-  ++registration_generation_;
   routes_.clear();
+  next_deadline_ = Clock::time_point::max();
   ready_device_.clear();
   resetting_ = true;
   runtime_.endpoint_reset_requested_ = true;
-  changed_.notify_all();
 }
 
 void IdSessionRouter::HandleGui(const Json& message) {
@@ -226,20 +270,20 @@ void IdSessionRouter::HandleGui(const Json& message) {
   const auto id = message.value("id", "");
   const auto it = routes_.find(id);
   const auto epoch = message.value("epoch", uint64_t{});
-  if (it == routes_.end() || it->second.epoch != epoch || it->second.attachment != attachment_ ||
+  if (it == routes_.end() || it->second.epoch != epoch ||
       it->second.state == State::Host)
     return;
-  if (op == "rtc_prepared" && it->second.state == State::Preparing) {
-    it->second.state = State::Prepared;
-    changed_.notify_all();
+  if (it->second.state == State::Preparing) {
+    if (op == "rtc_prepared") PreparedLocked(id, it->second);
+    else if (op == "rtc_abort") FallBackLocked(id, it->second, "declined");
   } else if (op == "rtc_state" && it->second.state == State::Gui) {
     const auto event = message.find("event");
     if (event != message.end() && event->is_number_integer() &&
         *event >= static_cast<int>(MiniRtcSessionConnected) &&
         *event <= static_cast<int>(MiniRtcSessionRelay))
-      it->second.binding->Observe(static_cast<MiniRtcSessionEvent>(event->get<int>()));
+      Report(epoch, static_cast<MiniRtcSessionEvent>(event->get<int>()));
   } else if (op == "rtc_end" && it->second.state == State::Gui) {
-    it->second.binding->Observe(MiniRtcSessionClosed);
+    Report(epoch, message.value("aborted", false) ? MiniRtcSessionAborted : MiniRtcSessionClosed);
     runtime_.local_host_->ReportPayload(id, epoch, "gui");
     routes_.erase(it);
   } else if (op == "rtc_output" && it->second.state == State::Gui) {

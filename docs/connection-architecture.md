@@ -82,7 +82,9 @@ sequenceDiagram
 4. 服务端的加入通知驱动被控端发起 offer，控制端回复 answer；双方通过服务端转发 ICE 候选。支持新版协议的服务端提供每次连接的 ICE 配置及有效期，客户端仍保留旧服务端兼容路径。
 5. MiniRTC 根据中继设置、对端能力和网络条件选择直连或中继。数据不通过信令 WebSocket 搬运。当前桌面端始终请求 SRTP；原生 ID 会话仍允许第 4.1 节所述的旧端兼容行为，因此请求 SRTP 不代表所有数据最终都经过加密。
 
-Windows 无人值守宿主持有独立的设备信令注册。信令模块确认授权后，宿主按桌面就绪状态分派新连接，并将本地接入代次绑定到该次授权。承载端接收远端 ID 和 ICE 配置，向注册端报告连接、关闭及直连或中继状态。会话票据保存在注册端。WSS 重新认证后，由注册端重报仍有效的会话。
+Windows 无人值守宿主通过 `MiniRtcInitRegistration` 持有设备登录。MiniRTC 管理投递回执、会话票据和 WSS 重连上报。每次授权分配一个新的 `session_id`，宿主把它用作 IPC 的 `epoch`，丢弃旧会话或旧管道的消息。媒体端通过 `MiniRtcInitWithSignaling` 绑定信令，注册端通过 `MiniRtcReportSessionEvent` 接收连接、关闭和直连或中继状态。
+
+登录前或桌面尚未就绪时由宿主承载会话。GUI 就绪后，新连接先异步请求 GUI 准备媒体端，信令线程继续处理其他消息。准备期间按序暂存至多 64 条消息、共 1 MiB。GUI 拒绝、断开、超过 800 毫秒未完成准备或队列超限时，宿主接手该次协商。一旦起始消息成功入队，该会话只由 GUI 协商。已由宿主承载的会话保持原归属直至结束。
 
 官方服务与自托管服务采用同一路径，区别是服务地址、证书信任和部署配置。两端必须接入同一服务。ID 登录状态和远控数据连接是分别管理的，信令存在重连与会话恢复处理，不能把每次信令重连都视为新建远控会话。
 
@@ -263,7 +265,7 @@ MiniRTC 仅通过现有可靠数据通道收发这些应用消息，不提供可
 flowchart TD
     UI["MainWindow / GuiApplication"] --> ID["GuiRuntime::ConnectTo"]
     UI --> IP["GuiRuntime::ConnectLan"]
-    ID --> Managed["MiniRtcInit / MiniRtcJoinConnection"]
+    ID --> Managed["MiniRtcInit / MiniRtcStartTrackedJoin"]
     IP --> LAN["LAN SessionManager / Transport"]
     LAN --> Direct["MiniRTC InitDirectPeer / StartDirectSession"]
     Managed --> Common["MiniRtcConnection / IceTransport / IceAgent"]
