@@ -57,35 +57,36 @@ export global FloatingBarStyle {
 
 // Fields and selection controls share a muted fill.
 export global ControlStyle {
-    out property <color> surface: UiTheme.pick(#dce6f3, #303b4d);
-    out property <color> hover: UiTheme.pick(#cedef1, #3a4b64);
-    out property <color> pressed: UiTheme.pick(#bfd2ec, #455977);
-    out property <color> selected: UiTheme.pick(#bcd4f7, #324d75);
-    out property <color> selected-hover: UiTheme.pick(#adcaf1, #3b5882);
-    out property <color> selected-pressed: UiTheme.pick(#99bce8, #45658e);
-    out property <color> selected-text: UiTheme.pick(#1d4e9e, #e3eeff);
-    out property <color> disabled: UiTheme.pick(#f0f2f5, #2a3240);
-    out property <color> icon: UiTheme.pick(#52657f, #b7c5db);
-    out property <color> input-surface: UiTheme.pick(#dee7f2, #283447);
-    out property <color> input-focused: UiTheme.pick(#e5ecf5, #2d3a50);
-    out property <color> input-placeholder: UiTheme.pick(#566a84, #a5b6cf);
-    // 叠加于 Fluent 输入框，使原生输入与自绘字段配色一致。
-    out property <color> input-tint: UiTheme.pick(#235eaa26, #4e75b229);
-    out property <color> input-focus-tint: UiTheme.pick(#235eaa1e, #4e75b23b);
+    out property <color> surface: UiTheme.pick(#dce6f3, #303236);
+    out property <color> hover: UiTheme.pick(#cedef1, #393b40);
+    out property <color> pressed: UiTheme.pick(#bfd2ec, #43464b);
+    out property <color> selected: UiTheme.pick(#bcd4f7, #263c63);
+    out property <color> selected-hover: UiTheme.pick(#adcaf1, #314b78);
+    out property <color> selected-pressed: UiTheme.pick(#99bce8, #3c598b);
+    out property <color> selected-text: UiTheme.pick(#1d4e9e, #d6e5ff);
+    out property <color> disabled: UiTheme.pick(#f0f2f5, #2a2b2f);
+    out property <color> icon: UiTheme.pick(#52657f, #bcbfc6);
+    out property <color> input-surface: UiTheme.pick(#dee7f2, #2d2f33);
+    out property <color> input-focused: UiTheme.pick(#e5ecf5, #292c32);
+    out property <color> input-placeholder: UiTheme.pick(#566a84, #a5a9b2);
+    // Tint the standard Fluent editor to match the custom fields.
+    out property <color> input-tint: UiTheme.pick(#235eaa26, #8c96b00b);
+    out property <color> input-focus-tint: UiTheme.pick(#235eaa1e, #779cff13);
 }
 
-// 按钮表面与字段保持层级区别。
+// Keep the button surface distinct from the field fill.
 export global ButtonStyle {
     out property <color> surface: UiTheme.surface;
-    out property <color> hover: UiTheme.pick(#f0f5ff, #303e53);
-    out property <color> pressed: UiTheme.pick(#dfe9fa, #394b66);
-    out property <color> border: UiTheme.pick(#b8c7db, #53647d);
-    out property <color> hover-border: UiTheme.pick(#7e9fd1, #789cce);
-    out property <color> pressed-border: UiTheme.pick(#6488bf, #688fca);
-    out property <color> disabled-border: UiTheme.pick(#dce2eb, #3e495b);
-    out property <color> selected: UiTheme.pick(#3564e3, #315bb1);
-    out property <color> selected-hover: UiTheme.pick(#4574f0, #3664bd);
-    out property <color> selected-pressed: UiTheme.pick(#254cc0, #284d9a);
+    out property <color> hover: UiTheme.pick(#f0f5ff, #323439);
+    out property <color> pressed: UiTheme.pick(#dfe9fa, #3c3f44);
+    out property <color> border: UiTheme.pick(#b8c7db, #4b4d53);
+    out property <color> hover-border: UiTheme.pick(#7e9fd1, #6d717a);
+    out property <color> pressed-border: UiTheme.pick(#6488bf, #606671);
+    out property <color> disabled-border: UiTheme.pick(#dce2eb, #37393e);
+    out property <color> selected: UiTheme.pick(#3564e3, #3567db);
+    out property <color> selected-hover: UiTheme.pick(#4574f0, #3d6fe4);
+    out property <color> selected-pressed: UiTheme.pick(#254cc0, #2d58bb);
+    out property <color> danger-hover: #b42318;
 }
 
 // ImGui loads a 32px font atlas and applies per-window font scales. These
@@ -315,7 +316,7 @@ export component CompactComboBox inherits FlatSurface {
         width: parent.width - self.x - (root.show-arrow ? 28px : self.x);
         height: parent.height;
         text: root.model[root.current-index];
-        color: root.enabled && root.option-enabled(root.current-index) ? UiTheme.pick(#202124, #e7eef8) : UiTheme.disabled-text;
+        color: root.enabled && root.option-enabled(root.current-index) ? UiTheme.primary-text(#202124) : UiTheme.disabled-text;
         font-size: root.subtle ? 12px : ImGuiFontStyle.body;
         overflow: elide;
         vertical-alignment: center;
@@ -326,7 +327,7 @@ export component CompactComboBox inherits FlatSurface {
         width: 18px; height: parent.height;
         // Switch glyphs so the software renderer also shows the open state.
         text: combo-popup.is-open ? FontAwesomeIcons.angle-up : FontAwesomeIcons.angle-down;
-        color: !root.enabled ? UiTheme.pick(#98a2b3, #8b9ab0) : combo-popup.is-open ? UiSurface.focus : ControlStyle.icon;
+        color: !root.enabled ? UiTheme.inactive-text(#98a2b3) : combo-popup.is-open ? UiSurface.focus : ControlStyle.icon;
         font-family: "Font Awesome 6 Free";
         font-weight: 900;
         font-size: 10px;
@@ -397,7 +398,7 @@ export component CompactComboBox inherits FlatSurface {
                         : option-touch.pressed ? ButtonStyle.pressed : option-touch.has-hover ? ButtonStyle.hover : UiTheme.surface;
                     Text {
                         x: 6px; width: parent.width - 28px; height: parent.height; text: choice;
-                        color: !parent.selectable ? UiTheme.disabled-text : index == root.current-index ? ControlStyle.selected-text : UiTheme.pick(#202124, #e7eef8);
+                        color: !parent.selectable ? UiTheme.disabled-text : index == root.current-index ? ControlStyle.selected-text : UiTheme.primary-text(#202124);
                         accessible-role: none;
                         font-weight: index == root.current-index ? 600 : 400;
                         font-size: root.subtle ? 12px : ImGuiFontStyle.body; overflow: elide; vertical-alignment: center;
@@ -444,7 +445,7 @@ export component ImGuiCheckBox inherits FlatSurface {
     width: 21px;
     height: 21px;
     background: !root.enabled ? ControlStyle.disabled
-        : root.checked ? (check-touch.pressed ? #254cc0 : check-touch.has-hover ? #4574f0 : #3564e3)
+        : root.checked ? (check-touch.pressed ? ButtonStyle.selected-pressed : check-touch.has-hover ? ButtonStyle.selected-hover : ButtonStyle.selected)
         : check-touch.pressed ? ControlStyle.pressed : check-touch.has-hover ? ControlStyle.hover : ControlStyle.surface;
     outline-color: check-touch.has-hover && root.enabled ? UiSurface.focus : UiSurface.edge;
     border-radius: 4px;
@@ -471,8 +472,8 @@ export component MiniToggleSwitch inherits Rectangle {
 
     width: 29px;
     height: 16px;
-    background: !root.enabled ? (root.checked ? UiTheme.pick(#6e9ddacc, #466aa3cc) : UiTheme.pick(#9a9a9acc, #667287cc))
-              : root.checked ? #2463c7 : UiTheme.pick(#9a9a9a, #667287);
+    background: !root.enabled ? (root.checked ? UiTheme.pick(#6e9ddacc, #466aa3cc) : UiTheme.pick(#9a9a9acc, #62656ccc))
+              : root.checked ? UiTheme.pick(#2463c7, ButtonStyle.selected) : UiTheme.pick(#9a9a9a, #62656c);
     border-radius: 8px;
     Rectangle {
         x: root.checked ? parent.width - self.width - 2px : 2px;
@@ -500,8 +501,8 @@ export component CompactButton inherits FlatSurface {
     height: 24px;
     background: !root.enabled ? (root.quiet ? transparent : ControlStyle.disabled)
               : button-touch.pressed ? (root.primary ? UiTheme.pick(#82b8f2, #49668c) : ButtonStyle.pressed)
-              : button-touch.has-hover ? (root.primary ? UiTheme.pick(#b8d9fb, #3b567e) : ButtonStyle.hover)
-              : root.primary ? UiTheme.pick(#a8d0fa, #314966) : root.quiet ? transparent : ButtonStyle.surface;
+              : button-touch.has-hover ? (root.primary ? UiTheme.pick(#b8d9fb, #3f4e69) : ButtonStyle.hover)
+              : root.primary ? UiTheme.pick(#a8d0fa, #314465) : root.quiet ? transparent : ButtonStyle.surface;
     outline-enabled: !root.quiet;
     outline-color: !root.enabled ? ButtonStyle.disabled-border
         : root.primary ? UiSurface.focus
@@ -511,7 +512,7 @@ export component CompactButton inherits FlatSurface {
     animate background, outline-color { duration: 100ms; }
     Text {
         text: root.text;
-        color: root.enabled ? UiTheme.pick(#24272d, #e7eef8) : UiTheme.pick(#8e9298, #8b9ab0);
+        color: root.enabled ? UiTheme.primary-text(#24272d) : UiTheme.inactive-text(#8e9298);
         font-size: root.text-size;
         overflow: elide;
         horizontal-alignment: center;
@@ -528,10 +529,10 @@ export component PrimaryButton inherits FlatSurface {
 
     min-width: 72px;
     height: 32px;
-    background: !root.enabled ? UiTheme.pick(#b8c1d1, #52647f)
-              : touch.pressed ? #254cc0
-              : touch.has-hover ? #4574f0
-              : #3564e3;
+    background: !root.enabled ? UiTheme.pick(#b8c1d1, #52555c)
+              : touch.pressed ? ButtonStyle.selected-pressed
+              : touch.has-hover ? ButtonStyle.selected-hover
+              : ButtonStyle.selected;
     outline-enabled: false;
     border-radius: UiRadius.control;
     animate background { duration: 100ms; }
@@ -570,7 +571,7 @@ export component SecondaryButton inherits FlatSurface {
 
     Text {
         text: root.text;
-        color: root.enabled ? UiTheme.pick(#303f55, #b9c6d8) : UiTheme.pick(#949aa5, #8b9ab0);
+        color: root.enabled ? UiTheme.secondary-text(#303f55) : UiTheme.inactive-text(#949aa5);
         font-size: root.text-size;
         font-weight: 500;
         horizontal-alignment: center;
@@ -593,7 +594,7 @@ export component ToggleSwitch inherits Rectangle {
 
     width: 36px;
     height: 20px;
-    background: !root.enabled ? UiTheme.pick(#d0d5dd, #3c485d) : root.checked ? #2463c7 : UiTheme.pick(#98a2b3, #8b9ab0);
+    background: !root.enabled ? UiTheme.pick(#d0d5dd, #404248) : root.checked ? UiTheme.pick(#2463c7, ButtonStyle.selected) : UiTheme.inactive-text(#98a2b3);
     border-radius: self.height / 2;
 
     Rectangle {
@@ -619,7 +620,7 @@ export component ToggleSwitch inherits Rectangle {
 }
 
 export component SectionTitle inherits Text {
-    color: #00000080;
+    color: UiTheme.secondary-text(#00000080);
     font-size: ImGuiFontStyle.section-title;
     font-weight: 500;
     vertical-alignment: center;

@@ -46,6 +46,6 @@ export component GallerySettings inherits Rectangle {
     }
     if root.error != "": Text {
         x: 2px; y: 144px; width: parent.width - 4px; height: 32px;
-        text: root.error; color: UiTheme.pick(#c53e3e, #fbada7); font-size: 11px; wrap: word-wrap;
+        text: root.error; color: UiTheme.error-text(#c53e3e); font-size: 11px; wrap: word-wrap;
     }
 }

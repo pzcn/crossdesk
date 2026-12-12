@@ -47,7 +47,7 @@ rule("slint")
         local outputs = target:data("slint.outputs")[sourcefile]
         local depfile = outputs.header .. ".d"
         -- Slint writes the -o path literally into each generated #include.
-        -- 使用 Fluent 动态调色板，使标准控件与应用主题同步。
+        -- Fluent follows the system palette unless a window overrides it.
         local argv = {sourcefile, "-f", "cpp", "-o", path.absolute(outputs.header),
             "--depfile", depfile, "--style", "fluent",
             "--embed-resources=embed-files", "--cpp-namespace", "crossdesk::ui"}

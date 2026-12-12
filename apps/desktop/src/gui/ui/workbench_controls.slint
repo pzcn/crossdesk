@@ -4,17 +4,17 @@ import { ControlStyle, ButtonStyle } from "common.slint";
 import { UiTheme } from "ui_theme.slint";
 
 export global WorkbenchStyle {
-    out property <color> canvas: UiTheme.pick(#edf2f8, #181d27);
+    out property <color> canvas: UiTheme.pick(#edf2f8, #18191b);
     out property <color> surface: UiTheme.surface;
-    out property <color> field-surface: UiTheme.pick(#f5f7fb, #2a3343);
+    out property <color> field-surface: UiTheme.pick(#f5f7fb, #1e1f22);
     out property <color> hover-surface: ControlStyle.hover;
     out property <color> pressed-surface: ControlStyle.pressed;
     out property <color> separator: UiSurface.separator;
-    out property <color> text: UiTheme.pick(#1c2940, #e7eef8);
-    out property <color> muted: UiTheme.pick(#69788e, #a8b5c8);
-    out property <color> muted-text: UiTheme.pick(#5f6b7a, #b9c6d8);
+    out property <color> text: UiTheme.primary-text(#1c2940);
+    out property <color> muted: UiTheme.pick(#69788e, #9da1aa);
+    out property <color> muted-text: UiTheme.secondary-text(#5f6b7a);
     out property <color> accent: UiSurface.focus;
-    out property <color> success: UiTheme.pick(#18835a, #79d8ac);
+    out property <color> success: UiTheme.pick(#18835a, #68d69e);
 }
 
 // Instantiate while the anchor is hovered or keyboard-focused.
@@ -100,8 +100,8 @@ export component WorkbenchButton inherits FlatSurface {
         ? (touch.pressed ? #912018 : touch.has-hover ? #b42318 : #d92d20)
         : root.soft
         ? (root.primary
-            ? (touch.pressed ? UiTheme.pick(#254cc0, ButtonStyle.selected-pressed)
-                : touch.has-hover || root.show-focus ? UiTheme.pick(WorkbenchStyle.accent, ButtonStyle.selected) : UiTheme.pick(#dce7ff, #2f4567))
+            ? (touch.pressed ? ButtonStyle.selected-pressed
+                : touch.has-hover || root.show-focus ? ButtonStyle.selected : UiTheme.pick(#dce7ff, #243655))
             : (touch.pressed ? root.pressed-background : touch.has-hover ? root.hover-background : root.normal-background))
         : root.primary
         ? (touch.pressed ? ButtonStyle.selected-pressed : touch.has-hover ? ButtonStyle.selected-hover : ButtonStyle.selected)
@@ -190,7 +190,7 @@ export component WorkbenchNotice inherits FlatSurface {
     in property <string> icon;
     in property <bool> error: false;
     in property <length> width-limit: 360px;
-    private property <color> foreground: root.error ? UiTheme.pick(#b42318, #ffafa8) : UiTheme.pick(#146c49, #9ae1bc);
+    private property <color> foreground: root.error ? UiTheme.danger-text : UiTheme.success-text(#146c49);
     width: min(root.width-limit, max(280px, message.preferred-width + 64px));
     height: 64px;
     background: root.error ? UiTheme.pick(#fff1f0, #43262b) : UiTheme.pick(#e9f6ef, #233e33);

@@ -144,7 +144,7 @@ export component GroupFilter inherits FlatSurface {
             ? (root.embedded ? 26px : 36px) : (root.embedded ? 16px : 20px));
         height: parent.height;
         text: root.model[root.current-index];
-        color: root.enabled ? root.text-color : UiTheme.pick(#92979f, #8b9ab0);
+        color: root.enabled ? root.text-color : UiTheme.inactive-text(#92979f);
         font-size: root.text-size; font-weight: root.text-weight;
         overflow: elide; vertical-alignment: center;
         accessible-role: none;
@@ -235,7 +235,7 @@ export component GroupFilter inherits FlatSurface {
                                 width: 24px; height: parent.height;
                                 icon: FontAwesomeIcons.pen; icon-size: 11px;
                                 hover-background: index == root.current-index ? ControlStyle.selected-pressed : ControlStyle.hover;
-                                pressed-background: index == root.current-index ? UiTheme.pick(#8ab1e3, #3b567e) : ControlStyle.pressed;
+                                pressed-background: index == root.current-index ? UiTheme.pick(#8ab1e3, #3f4e69) : ControlStyle.pressed;
                                 accessible-role: button;
                                 accessible-label: root.rename-label + " " + choice;
                                 accessible-action-default => { self.clicked(); }

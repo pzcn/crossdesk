@@ -1415,6 +1415,7 @@ struct GuiApplication::StreamView {
     if (window->get_windows_titlebar() && native.win32_hwnd() &&
         !ConfigureWindowsStreamTitlebar(window))
       window->set_windows_titlebar(false);
+    if (!window->get_windows_titlebar()) ConfigureWindowsNativeTitlebar(window);
     window->set_fullscreen_top_padding(
         windows_fullscreen.Update(native.win32_hwnd(), fullscreen));
 #endif
@@ -2297,6 +2298,9 @@ bool GuiApplication::MinimizeMainWindowToTray() {
 
 void GuiApplication::ApplyWindowThemes() {
   const auto preference = config_center_->GetThemePreference();
+#if defined(__APPLE__)
+  SetMacApplicationTheme(preference);
+#endif
   ui_theme::Apply(ui_->main, preference);
   ui_theme::Apply(ui_->wall, preference);
   for (const auto& [_, stream] : ui_->streams) {
@@ -4902,6 +4906,8 @@ void GuiApplication::SyncMainWindow() {
   SyncAnnouncements();
 #if _WIN32
   ConfigureWindowsWindowIcons(ui_->main->window().win32_hwnd());
+  ConfigureWindowsNativeTitlebar(ui_->main);
+  ConfigureWindowsNativeTitlebar(ui_->wall);
 #endif
 #if defined(__APPLE__)
   if (ui_->main_native_titlebar_attempts > 0) {
@@ -5990,6 +5996,7 @@ void GuiApplication::SyncDisplayWindows(StreamView& view) {
     if (display.window->get_windows_titlebar() && native.win32_hwnd() &&
         !ConfigureWindowsStreamTitlebar(display.window))
       display.window->set_windows_titlebar(false);
+    if (!display.window->get_windows_titlebar()) ConfigureWindowsNativeTitlebar(display.window);
 #endif
     auto& frame = *display.frame;
     const bool visible = !display.window->window().is_minimized();
