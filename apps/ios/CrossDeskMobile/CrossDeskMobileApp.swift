@@ -59,6 +59,10 @@ struct CrossDeskMobileApp: App {
     @UIApplicationDelegateAdaptor(CrossDeskAppDelegate.self) private var appDelegate
     @StateObject private var session = RemoteSessionModel()
 
+    init() {
+        MobileTheme.configureSegments()
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView(session: session)
