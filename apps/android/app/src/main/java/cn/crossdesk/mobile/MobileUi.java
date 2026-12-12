@@ -4,44 +4,58 @@ import android.content.Context;
 import android.graphics.*;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
 
 /** Shared visual tokens matching the SwiftUI mobile screens. Values are in dp/sp. */
 final class MobileUi {
-    static final int PRIMARY_FILL=0xFF276FD0, DANGER_FILL=0xFFD63026;
+    static final int DANGER_FILL=0xFFD63026;
     // Match the iOS 26 Form sections and segmented Picker dimensions.
     static final int SETTINGS_CARD_RADIUS=26, SEGMENT_HEIGHT=32, SEGMENT_INSET=2;
     final Context context;
     final boolean dark;
-    final int background, surface, ink, secondary, mutedIcon, line, blue, red, green;
-    final int control, selection, accentSurface, warning, warningSurface, errorSurface, successSurface;
+    final int background, surface, input, ink, secondary, mutedIcon, line, blue, red, green;
+    final int primaryFill, control, selection, accentSurface, warning, warningSurface, errorSurface, successSurface;
 
     MobileUi(Context context) {
         this.context=context;
         TypedValue value=new TypedValue();
         dark=context.getTheme().resolveAttribute(R.attr.appDarkTheme,value,true)&&value.data!=0;
         background=context.getColor(dark?R.color.app_background_dark:R.color.app_background_light);
-        surface=dark?0xFF202026:Color.WHITE;
-        ink=dark?0xFFF1F1F5:0xFF1C1C1E;
-        secondary=dark?0xFFB1B1BC:0xFF737378;
-        mutedIcon=dark?0xFF9696A4:0xFFB7B7BD;
-        line=dark?0xFF3A3A44:0xFFE2E2E7;
-        blue=dark?0xFF8BBCFF:0xFF2E7ADB;
-        red=dark?0xFFFF827B:DANGER_FILL;
-        green=dark?0xFF75D58C:0xFF248A3D;
-        control=dark?0xFF2D2D37:0xFFE9E9EF;
-        selection=dark?0xFF4A4A58:Color.WHITE;
-        accentSurface=dark?0xFF263D5B:0xFFD5E7FF;
-        warning=dark?0xFFFFC369:0xFF955500;
-        warningSurface=dark?0xFF392B1C:0xFFFFEBD2;
-        errorSurface=dark?0xFF3D2528:0xFFFFE8E6;
-        successSurface=dark?0xFF223529:0xFFE5F4E8;
+        surface=dark?0xFF232427:Color.WHITE;
+        input=dark?0xFF2D2F33:background;
+        ink=dark?0xFFECEDEF:0xFF1C1C1E;
+        secondary=dark?0xFFB2B5BD:0xFF737378;
+        mutedIcon=dark?0xFFBCBFC6:0xFFB7B7BD;
+        line=dark?0xFF393B40:0xFFE2E2E7;
+        blue=dark?0xFF82ADFF:0xFF2E7ADB;
+        red=dark?0xFFFF9799:DANGER_FILL;
+        green=dark?0xFF9AE1BC:0xFF248A3D;
+        primaryFill=dark?0xFF3567DB:0xFF276FD0;
+        control=dark?0xFF303236:0xFFE9E9EF;
+        selection=dark?primaryFill:Color.WHITE;
+        accentSurface=dark?0xFF24344F:0xFFD5E7FF;
+        warning=dark?0xFFFFDA9F:0xFF955500;
+        warningSurface=dark?0xFF463827:0xFFFFEBD2;
+        errorSurface=dark?0xFF43292E:0xFFFFE8E6;
+        successSurface=dark?0xFF20382D:0xFFE5F4E8;
     }
     int dp(float value) { return Math.round(value*context.getResources().getDisplayMetrics().density); }
     GradientDrawable background(int color,int radius) {
         GradientDrawable shape=new GradientDrawable();shape.setColor(color);shape.setCornerRadius(dp(radius));return shape;
+    }
+    Drawable fieldBackground(){
+        if(!dark)return background(input,12);
+        StateListDrawable states=new StateListDrawable();
+        GradientDrawable focused=background(0xFF292C32,12);
+        focused.setStroke(dp(2),blue);
+        states.addState(new int[]{android.R.attr.state_focused},focused);
+        GradientDrawable normal=background(input,12);
+        normal.setStroke(dp(1),line);
+        states.addState(new int[]{},normal);
+        return states;
     }
     void card(View view,int radius) { GradientDrawable shape=background(surface,radius);shape.setStroke(dp(.5f),line);view.setBackground(shape);view.setClipToOutline(true); }
     FrameLayout shadowCard(View content,int radius) {
@@ -77,7 +91,13 @@ final class MobileUi {
     TextView primary(String title,Runnable click) {
         TextView v=action(title,Color.WHITE,click);
         v.setMaxLines(2);v.setAutoSizeTextTypeUniformWithConfiguration(11,16,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-        GradientDrawable gradient=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{PRIMARY_FILL,0xFF1F61C7});gradient.setCornerRadius(dp(12));v.setBackground(gradient);return v;
+        if(dark) v.setBackground(background(primaryFill,12));
+        else {
+            GradientDrawable fill=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{primaryFill,0xFF1F61C7});
+            fill.setCornerRadius(dp(12));
+            v.setBackground(fill);
+        }
+        return v;
     }
     View iconButton(String icon,String label,Runnable click) {
         FrameLayout box=new FrameLayout(context);box.setBackground(background(surface,10));

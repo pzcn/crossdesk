@@ -3,9 +3,13 @@ package cn.crossdesk.mobile;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.app.UiModeManager;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
-import android.content.Intent;
 import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
@@ -41,6 +45,11 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private TextView aboutUpdateLabel;
     private boolean navigatingBack;
     private FrameLayout canvas, safeArea;
+    private View buttonBar;
+    // A per-app night override can mask system changes from onConfigurationChanged.
+    private final BroadcastReceiver systemAppearance=new BroadcastReceiver() {
+        @Override public void onReceive(Context context,Intent intent) { applySystemBars(); }
+    };
     private LinearLayout root;
     private EditText remote;
     private boolean connectViewOnly;
@@ -55,6 +64,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private static final String RIGHT_CTRL_AS_WIN = "rightCtrlAsWin", ALT_CAPS_AS_ALT_TAB = "altCapsAsAltTab";
     private SharedPreferences preferences;
     private ThemeMode.Choice themeMode;
+    private String settingsDeviceId;
     private boolean recreatingForTheme, skipThemeConsent;
     private RecentConnections history;
     private final RecentConnectionPresence recentPresence=new RecentConnectionPresence();
@@ -144,13 +154,21 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     @Override public void onCreate(Bundle state){
         preferences=getSharedPreferences("settings",MODE_PRIVATE);
         themeMode=ThemeMode.read(preferences);
+        ThemeMode.applyToSystem(this,themeMode);
         setTheme(themeMode.isDark(getResources().getConfiguration())?R.style.AppThemeDark:R.style.AppThemeLight);
         super.onCreate(state);
+        // Configure edge-to-edge before installing the decor, including on recreation.
+        if (Build.VERSION.SDK_INT>=35) getWindow().setDecorFitsSystemWindows(false);
         connectViewOnly = state != null && state.getBoolean("connectViewOnly");
         getSystemService(InputManager.class).registerInputDeviceListener(inputDevices, null);
         getSystemService(android.net.ConnectivityManager.class).registerDefaultNetworkCallback(signalingNetwork);
         ui=new MobileUi(this);history=new RecentConnections(this);
         pageHost=new PageHost(ui);setContentView(pageHost);
+        if (Build.VERSION.SDK_INT>=35) {
+            // The decor reads the theme's contrast policy during setContentView.
+            getWindow().setNavigationBarContrastEnforced(false);
+            registerReceiver(systemAppearance,new IntentFilter(Intent.ACTION_CONFIGURATION_CHANGED),RECEIVER_NOT_EXPORTED);
+        }
         // Session menus, editors and view-only mode can change within the
         // same window. Observe the activity tree once across reconnections.
         if (Build.VERSION.SDK_INT >= 36 && Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
@@ -166,25 +184,51 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         remoteVersionCheck=new RemoteVersionCheck(this::showRemoteUpdate);
         appUpdates=new AppUpdateChecker(applicationVersion(),this::renderAppUpdates);
         previews=RemotePreviewStore.get(this);previews.addListener(previewChanged);previews.enforceConsent();
-        announcementInbox=new AnnouncementInbox(new java.io.File(getNoBackupFilesDir(),"AnnouncementReads"));
+        if (getLastNonConfigurationInstance() instanceof AnnouncementInbox inbox
+                && state != null && serverKey().equals(state.getString("themeServer"))) {
+            announcementInbox=inbox;
+            announcementServer=serverKey();
+        } else {
+            announcementInbox=new AnnouncementInbox(new java.io.File(getNoBackupFilesDir(),"AnnouncementReads"));
+        }
         announcementInbox.sender=(request,id)->{if(signaling!=null&&!signaling.isClosed())signaling.announcementRequest(request,id);else announcementInbox.failed(id);};
         announcementInbox.changed=this::renderAnnouncements;
         restoreThemePage(state);
+    }
+    // Keep the in-memory catalog across a theme change, including paged and offline items.
+    // close() detaches the old activity's callbacks before the new one binds them.
+    @Override public Object onRetainNonConfigurationInstance() {
+        return recreatingForTheme ? announcementInbox : null;
     }
     private void restoreThemePage(Bundle state) {
         if (state == null || !state.containsKey("themePage")) { home(""); return; }
         skipThemeConsent=state.getBoolean("skipThemeConsent");
         updateHomeOrientation();
-        switch (state.getString("themePage", "home")) {
-            case "settings", "device-settings" -> settings();
-            case "about" -> about();
+        recentFilter=state.getString("themeRecentFilter");
+        recentFilterServer=state.getString("themeServer");
+        String savedPage=state.getString("themePage", "home");
+        switch (savedPage) {
+            case "settings" -> settings(state.getBoolean("serverExpanded"));
+            case "device-settings" -> {
+                JSONObject device=serverKey().equals(state.getString("themeServer"))
+                        ? history.find(serverKey(),state.getString("themeDevice","")) : null;
+                if (device!=null) deviceSettings(device);
+                else home("");
+            }
             case "privacy" -> privacyPage();
             case "privacy-policy" -> privacyPolicyPage();
-            case "announcements", "announcement-detail" -> announcements();
-            default -> {
+            case "announcements" -> announcements();
+            case "announcement-detail" -> {
+                AnnouncementInbox.Item item=announcementInbox.find(state.getLong("themeAnnouncement"),
+                        state.getLong("themeRevision"));
+                if (item!=null) announcementDetail(item);
+                else announcements();
+            }
+            case "home", "session" -> {
                 home(state.getString("themeConnectionMessage", ""));
                 if (state.containsKey("themeRemoteInput")) remote.setText(state.getString("themeRemoteInput"));
             }
+            default -> aboutPages().restore(savedPage);
         }
     }
     private boolean themeChanged() {
@@ -193,6 +237,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private void recreateForTheme() {
         if (recreatingForTheme || isFinishing()) return;
         recreatingForTheme=true;
+        pageHost.finish();
         skipThemeConsent=foreground&&(privacyDialog==null||!privacyDialog.isShowing());
         recreate();
     }
@@ -201,6 +246,16 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         state.putBoolean("connectViewOnly", connectViewOnly);
         if (!recreatingForTheme) return;
         state.putString("themePage",page);
+        state.putString("themeServer",serverKey());
+        state.putString("themeRecentFilter",recentFilter);
+        if ("device-settings".equals(page)) state.putString("themeDevice",settingsDeviceId);
+        if ("settings".equals(page)) {
+            state.putBoolean("serverExpanded",root.findViewById(R.id.server_fields).getVisibility()==View.VISIBLE);
+        }
+        if ("announcement-detail".equals(page)) {
+            state.putLong("themeAnnouncement",announcementView.id);
+            state.putLong("themeRevision",announcementView.revision);
+        }
         state.putBoolean("skipThemeConsent",skipThemeConsent);
         state.putString("themeConnectionMessage",pendingConnectionMessage);
         if ("home".equals(page) && remote!=null) state.putString("themeRemoteInput",remote.getText().toString());
@@ -213,7 +268,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private void toast(String value){Toast.makeText(this,value,Toast.LENGTH_SHORT).show();}
     private void hideKeyboard(){((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);root.clearFocus();}
     // Legacy inset handling also includes the IME on non-session pages. The
-    // decor-fitting call below is restricted to Android 11–14.
+    // per-page decor-fitting call below is restricted to Android 11–14.
     @SuppressWarnings("deprecation")
     private void installRoot(String nextPage,boolean sessionPage){
         PageHost.Motion motion=PageHost.Motion.NONE;
@@ -234,7 +289,13 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         safeArea=new FrameLayout(this);canvas.addView(safeArea,new FrameLayout.LayoutParams(-1,-1));
         root=ui.pageColumn(sessionPage?0:nextPage.equals("home")?1200:720);
         safeArea.addView(root,new FrameLayout.LayoutParams(-1,-1,Gravity.TOP|Gravity.CENTER_HORIZONTAL));
+        buttonBar=null;
+        if (Build.VERSION.SDK_INT>=35 && !sessionPage) {
+            buttonBar=new View(this);
+            canvas.addView(buttonBar,new FrameLayout.LayoutParams(0,0));
+        }
         safeArea.setOnApplyWindowInsetsListener((view,insets)->{
+            if (view==safeArea) layoutButtonBar(insets);
             if(sessionPage&&(pictureInPictureUi||isInPictureInPictureMode())){view.setPadding(0,0,0,0);return insets;}
             if(sessionPage&&Build.VERSION.SDK_INT>=30){
                 android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
@@ -245,6 +306,23 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         root.setFocusableInTouchMode(true);pageHost.show(canvas,motion);
         applySystemBars();
     }
+    // Some Android 15 taskbars tint the three buttons with the system palette even
+    // when the app requests another appearance. Leave gesture insets transparent.
+    private void layoutButtonBar(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT<35 || buttonBar==null) return;
+        android.graphics.Insets buttons=android.graphics.Insets.min(
+                insets.getInsets(WindowInsets.Type.navigationBars()),
+                insets.getInsets(WindowInsets.Type.tappableElement()));
+        int side=Math.max(buttons.left,buttons.right);
+        int width=side>0?side:FrameLayout.LayoutParams.MATCH_PARENT;
+        int height=side>0?FrameLayout.LayoutParams.MATCH_PARENT:buttons.bottom;
+        int gravity=side==0?Gravity.BOTTOM:buttons.left>0?Gravity.LEFT:Gravity.RIGHT;
+        FrameLayout.LayoutParams params=(FrameLayout.LayoutParams)buttonBar.getLayoutParams();
+        if (params.width==width && params.height==height && params.gravity==gravity) return;
+        buttonBar.setLayoutParams(new FrameLayout.LayoutParams(width,height,gravity));
+        applySystemBars();
+    }
+
     // Android 8–10 require system UI flags instead of WindowInsetsController.
     @SuppressWarnings("deprecation")
     private void applySystemBars() {
@@ -264,7 +342,18 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             if (controller == null) return;
             int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                     | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            controller.setSystemBarsAppearance(lightBars ? light : 0, light);
+            boolean lightNavigation=lightBars;
+            if (buttonBar!=null && buttonBar.getLayoutParams().height!=0) {
+                lightNavigation=switch(getSystemService(UiModeManager.class).getNightMode()) {
+                    case UiModeManager.MODE_NIGHT_YES -> false;
+                    case UiModeManager.MODE_NIGHT_NO -> true;
+                    default -> lightBars;
+                };
+                buttonBar.setBackgroundColor(getColor(lightNavigation?R.color.app_background_light:R.color.app_background_dark));
+            }
+            int appearance=(lightBars?WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS:0)
+                    | (lightNavigation?WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS:0);
+            controller.setSystemBarsAppearance(appearance,light);
             int bars = WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars();
             if (immersive) {
                 controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
@@ -281,7 +370,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     }
     private EditText field(String hint,int type){
         EditText v=new EditText(this);v.setHint(hint);v.setContentDescription(hint);v.setInputType(type);v.setSingleLine(true);v.setTextSize(17);v.setTextColor(ui.ink);v.setHintTextColor(ui.secondary);
-        v.setPadding(dp(14),0,dp(14),0);v.setBackground(ui.background(ui.background,12));v.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);return v;
+        v.setPadding(dp(14),0,dp(14),0);v.setBackground(ui.fieldBackground());v.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);return v;
     }
     private LinearLayout navigation(String title,Runnable back){
         LinearLayout bar=row();bar.setPadding(dp(12),0,dp(12),0);root.addView(bar,ui.size(-1,56));
@@ -290,7 +379,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         bar.addView(new View(this),ui.size(44,44));backAction=back;return bar;
     }
     LinearLayout formPage(String name,String title,Runnable back){
-        installRoot(name,false);navigation(title,back);ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        installRoot(name,false);navigation(title,back);ScrollView scroll=new ScrollView(this);scroll.setId(R.id.page_scroll);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout content=column();content.setPadding(dp(20),dp(16),dp(20),dp(28));scroll.addView(content);return content;
     }
     LinearLayout section(LinearLayout content,String title){
@@ -360,7 +449,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         viewOnly.setSwitchPadding(dp(6));
         viewOnly.setTrackTintList(new ColorStateList(
             new int[][] { {android.R.attr.state_checked}, {} },
-            new int[] { ui.dark ? ui.blue : 0xFF69696E, ui.dark ? ui.line : 0xFFD2D2D7 }));
+            new int[] { ui.dark ? ui.primaryFill : 0xFF69696E, ui.dark ? ui.line : 0xFFD2D2D7 }));
         viewOnly.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
         viewOnly.setChecked(connectViewOnly);
         viewOnly.setOnCheckedChangeListener((button, checked) -> connectViewOnly = checked);
@@ -372,7 +461,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
                 | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         remote.setImeOptions(remote.getImeOptions() | android.view.inputmethod.EditorInfo.IME_FLAG_FORCE_ASCII);
         remote.setTextSize(20);remote.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
-        remote.setOnFocusChangeListener((view,focused)->{GradientDrawable shape=ui.background(ui.background,12);shape.setStroke(dp(focused?2:1),focused?ui.blue:ui.line);remote.setBackground(shape);});
+        if(!ui.dark)remote.setOnFocusChangeListener((view,focused)->{GradientDrawable shape=ui.background(ui.background,12);shape.setStroke(dp(focused?2:1),focused?ui.blue:ui.line);remote.setBackground(shape);});
         remote.setText(formatId(preferences.getString("lastRemote","")));
         entry.addView(remote,new LinearLayout.LayoutParams(0,-1,1));
         TextView connect=ui.primary(L10n.tr("连接"),()->promptConnection(id()));connect.setContentDescription(L10n.tr("连接"));LinearLayout.LayoutParams buttonParams=ui.size(96,54);buttonParams.leftMargin=dp(10);entry.addView(connect,buttonParams);
@@ -850,7 +939,8 @@ public final class MainActivity extends Activity implements NativeSession.Listen
     private void deviceSettings(JSONObject device) {
         LinearLayout content = formPage("device-settings", L10n.tr("会话设置"), this::settings);
         showProfileSelector(content, device);
-        SharedPreferences profile = history.deviceProfile(serverKey(), device.optString("id"));
+        settingsDeviceId = device.optString("id");
+        SharedPreferences profile = history.deviceProfile(serverKey(), settingsDeviceId);
         Switch custom = new Switch(this);
         custom.setText(L10n.tr("使用设备专属设置"));
         custom.setChecked(profile.getBoolean("enabled", false));
@@ -940,13 +1030,15 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         ui.gap(content, 28);
     }
 
-    private void settings(){
+    private void settings(){ settings(false); }
+    private void settings(boolean serverExpanded){
         LinearLayout content=formPage("settings",L10n.tr("设置"),()->home(""));
         LinearLayout appearance=section(content,L10n.tr("主题模式"),MobileUi.SETTINGS_CARD_RADIUS);
         appearance.setPadding(dp(12),dp(8),dp(12),dp(8));
         appearance.addView(segments(ThemeMode.labels(),themeMode.ordinal(),true,index->{
             themeMode=ThemeMode.CHOICES[index];
             ThemeMode.save(preferences,themeMode);
+            ThemeMode.applyToSystem(this,themeMode);
             if(themeChanged())recreateForTheme();
         }));
         ui.gap(content,12);
@@ -965,7 +1057,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         LinearLayout relay = section(content, "", MobileUi.SETTINGS_CARD_RADIUS);
         preferenceSwitch(relay, L10n.tr("强制中继连接"), NativeSession.FORCE_RELAY_PREFERENCE, false, checked -> {});
         ui.gap(content, 12);
-        serverSettings(content);
+        serverSettings(content, serverExpanded);
         identitySummary=text("",12,false);identitySummary.setTextColor(ui.secondary);identitySummary.setGravity(Gravity.CENTER);identitySummary.setPadding(dp(16),dp(12),dp(16),0);identitySummary.setTextIsSelectable(true);content.addView(identitySummary);renderSignaling();
         TextView accessHint = text(L10n.tr("本设备仅作为控制端使用，无访问密码"), 12, false);
         accessHint.setTextColor(ui.secondary);
@@ -983,12 +1075,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         aboutUpdateLabel=(TextView)aboutLink.getChildAt(1);aboutUpdateLabel.setPadding(0,0,dp(8),0);
         aboutUpdateDot=updateDot();LinearLayout.LayoutParams dotPosition=new LinearLayout.LayoutParams(dp(8),dp(8));dotPosition.setMarginEnd(dp(8));aboutLink.addView(aboutUpdateDot,2,dotPosition);renderAppUpdates();
     }
-    private EditText serverField(LinearLayout parent, String title, String hint, int inputType) {
+    private EditText serverField(LinearLayout parent, int id, String title, String hint, int inputType) {
         TextView label = text(title, 14, false);
         parent.addView(label);
         ui.gap(parent, 6);
         EditText input = field(hint, inputType);
-        input.setId(View.generateViewId());
+        input.setId(id);
         label.setLabelFor(input.getId());
         input.setContentDescription(title);
         input.setPaddingRelative(dp(14), dp(8), dp(14), dp(8));
@@ -997,7 +1089,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         return input;
     }
 
-    private void serverSettings(LinearLayout content) {
+    private void serverSettings(LinearLayout content, boolean expanded) {
         boolean custom = !host.equals("api.crossdesk.cn") || port != 9099;
         LinearLayout card = section(content, "", MobileUi.SETTINGS_CARD_RADIUS);
         String title = L10n.tr("服务器");
@@ -1009,13 +1101,16 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         arrow.setMinWidth(dp(16));
 
         LinearLayout fields = column();
-        fields.setVisibility(View.GONE);
+        fields.setId(R.id.server_fields);
+        fields.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        arrow.setRotation(expanded ? 90 : 0);
         card.addView(fields);
         ui.divider(fields);
         LinearLayout form = column();
         form.setPaddingRelative(dp(16), 0, dp(16), dp(12));
         fields.addView(form);
         Switch toggle = new Switch(this);
+        toggle.setId(R.id.custom_server);
         toggle.setText(L10n.tr("使用自定义服务器"));
         toggle.setTextSize(16);
         toggle.setTextColor(ui.ink);
@@ -1027,10 +1122,10 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         LinearLayout endpoint = column();
         form.addView(endpoint);
         int addressType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
-        EditText address = serverField(endpoint, L10n.tr("服务器地址"), "server.example.com", addressType);
+        EditText address = serverField(endpoint, R.id.server_address, L10n.tr("服务器地址"), "server.example.com", addressType);
         address.setText(custom ? host : "");
         ui.gap(endpoint, 12);
-        EditText number = serverField(endpoint, L10n.tr("服务器端口"), "9099", InputType.TYPE_CLASS_NUMBER);
+        EditText number = serverField(endpoint, R.id.server_port, L10n.tr("服务器端口"), "9099", InputType.TYPE_CLASS_NUMBER);
         number.setText(custom ? String.valueOf(port) : "");
         ui.gap(endpoint, 12);
         endpoint.setVisibility(custom ? View.VISIBLE : View.GONE);
@@ -1041,7 +1136,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
             header.setContentDescription(title + "，" + value);
         });
 
-        EditText proxy = serverField(form, L10n.tr("网络代理"), "proxy:8080", addressType);
+        EditText proxy = serverField(form, R.id.network_proxy, L10n.tr("网络代理"), "proxy:8080", addressType);
         proxy.setText(preferences.getString(NativeSession.PROXY_PREFERENCE, ""));
         ui.gap(form, 6);
         TextView hint = text(L10n.tr("留空时直接连接。"), 13, false);
@@ -1049,6 +1144,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         form.addView(hint);
 
         Switch sessionProxy = new Switch(this);
+        sessionProxy.setId(R.id.session_proxy);
         sessionProxy.setText(L10n.tr("远控数据也使用代理"));
         sessionProxy.setChecked(preferences.getBoolean(NativeSession.SESSION_PROXY_PREFERENCE, false));
         form.addView(sessionProxy);
@@ -1223,9 +1319,11 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         if(aboutUpdateRow!=null)aboutUpdateRow.setContentDescription(available?L10n.tr("关于，有新版本"):L10n.tr("关于"));
         if(aboutPages!=null&&page.equals("about"))aboutPages.renderUpdates();
     }
-    private void about(){
-        if(aboutPages==null)aboutPages=new AboutPages(this,ui,this::settings,appUpdates);aboutPages.show();
+    private AboutPages aboutPages(){
+        if(aboutPages==null)aboutPages=new AboutPages(this,ui,this::settings,appUpdates);
+        return aboutPages;
     }
+    private void about(){ aboutPages().show(); }
     private void sendText(String value){sendTextEdit(0,value);}
     private boolean sendTextEdit(int count,String value){
         if(session==null)return false;
@@ -1351,12 +1449,12 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         button.setOnClickListener(v -> action.run());
         row.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
     }
-    void licenseDocument(String title,String value,Runnable back){
-        installRoot("document:"+title,false);navigation(title,back);
+    void licenseDocument(String route,String title,String value,Runnable back){
+        installRoot(route,false);navigation(title,back);
         // Bound each selectable accessibility node while keeping every character of long notices.
         java.util.List<String> chunks=new java.util.ArrayList<>();
         for(int start=0;start<value.length();){int end=Math.min(start+4000,value.length());if(end<value.length()){int newline=value.lastIndexOf('\n',end-1);if(newline>start)end=newline+1;else if(Character.isHighSurrogate(value.charAt(end-1)))end--;}chunks.add(value.substring(start,end));start=end;}
-        ListView paragraphs=new ListView(this);paragraphs.setBackgroundColor(ui.surface);paragraphs.setDivider(null);paragraphs.setClipToPadding(false);paragraphs.setPadding(0,dp(8),0,dp(8));
+        ListView paragraphs=new ListView(this);paragraphs.setId(R.id.page_scroll);paragraphs.setBackgroundColor(ui.surface);paragraphs.setDivider(null);paragraphs.setClipToPadding(false);paragraphs.setPadding(0,dp(8),0,dp(8));
         paragraphs.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,chunks){
             @Override public View getView(int position,View reuse,ViewGroup parent){
                 TextView item=(TextView)super.getView(position,reuse,parent);item.setTextColor(ui.ink);item.setTextSize(16);item.setAutoLinkMask(android.text.util.Linkify.WEB_URLS);item.setText(getItem(position));item.setTextIsSelectable(true);item.setLinksClickable(true);item.setLinkTextColor(ui.blue);item.setPadding(dp(16),dp(8),dp(16),dp(8));return item;
@@ -1829,6 +1927,7 @@ public final class MainActivity extends Activity implements NativeSession.Listen
         }else if(documentSession==null||documentSession!=session||isFinishing()){if(session!=null)end(isFinishing()?"":L10n.tr("远程窗口已关闭，或后台保活未能启动，会话已结束"));stopSignaling();}
         super.onStop();}
     @Override protected void onDestroy(){
+        if (Build.VERSION.SDK_INT>=35) unregisterReceiver(systemAppearance);
         releaseKeys();
         getSystemService(InputManager.class).unregisterInputDeviceListener(inputDevices);
         getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(signalingNetwork);dismissPrivacyUnlockDialog();mainHandler.removeCallbacks(documentTimeout);documentSession=null;documentToSave=null;appUpdates.setEnabled(false);pageHost.finish();resetRemoteVersionCheck();cancelVideoSettingsTimeout();cancelDisplayResolutionTimeout();previews.removeListener(previewChanged);if(privacyDialog!=null)privacyDialog.dismiss();if(previewDialog!=null)previewDialog.dismiss();announcementInbox.close();if(disconnectDialog!=null)disconnectDialog.dismiss();if(passwordDialog!=null)passwordDialog.dismiss();if(progressDialog!=null)progressDialog.dismiss();

@@ -3,7 +3,9 @@ package cn.crossdesk.mobile;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
+import android.content.res.ColorStateList;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.view.Gravity;
@@ -33,8 +35,11 @@ final class SegmentedControl extends LinearLayout {
         int inset=ui.dp(MobileUi.SEGMENT_INSET),height=ui.dp(MobileUi.SEGMENT_HEIGHT)-inset*2;
         radius=height/2f;
         setGravity(Gravity.CENTER_VERTICAL);setPadding(inset,inset,inset,inset);setBackground(ui.background(ui.control,MobileUi.SEGMENT_HEIGHT/2));paint.setColor(ui.selection);
+        ColorStateList colors=new ColorStateList(new int[][]{{android.R.attr.state_selected},{}},
+                new int[]{ui.dark?Color.WHITE:ui.ink,ui.dark?ui.secondary:ui.ink});
         for(int i=0;i<titles.length;i++){
             final int index=i;TextView choice=ui.action(titles[i],ui.ink,()->select(index));
+            choice.setTextColor(colors);
             choice.setTextSize(13);choice.setSingleLine();choice.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);choice.setMinHeight(height);choice.setSelected(i==selected);choice.setEnabled(enabled);choice.setAlpha(enabled?1:.45f);
             addView(choice,new LayoutParams(0,height,1));
         }

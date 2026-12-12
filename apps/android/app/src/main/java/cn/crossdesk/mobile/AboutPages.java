@@ -24,6 +24,40 @@ final class AboutPages {
         this.activity=activity;this.ui=ui;this.settings=settings;this.updates=updates;
         LicenseCatalog loaded;try{loaded=new LicenseCatalog(activity);}catch(Exception error){loaded=null;}catalog=loaded;
     }
+    // A document route stores its parent and catalog asset, never the document body.
+    void restore(String route) {
+        if (catalog==null || route.equals("about")) { show(); return; }
+        String[] parts=route.split("#",2);
+        String parent=parts[0];
+        if (parent.equals("open-source")) { components(); return; }
+        if (parent.equals("source")) {
+            if (parts.length==2 && catalog.source!=null) {
+                try {
+                    for (LicenseCatalog.Document doc:LicenseCatalog.documents(catalog.source.optJSONArray("buildDocuments"))) {
+                        if (doc.asset.equals(parts[1])) { document(parent,L10n.tr("构建说明"),doc,this::source); return; }
+                    }
+                } catch (org.json.JSONException ignored) {
+                    // The source page below displays the catalog error.
+                }
+            }
+            source();
+            return;
+        }
+        LicenseCatalog.Component item=catalog.find(parent.substring(parent.indexOf(':')+1));
+        if (item==null) { show(); return; }
+        boolean build=parent.startsWith("build:");
+        Runnable back=item.id.equals("crossdesk")?this::show:this::components;
+        Runnable openParent=build?()->buildSources(item,back):()->component(item,back);
+        if (parts.length==2) {
+            for (LicenseCatalog.Document doc:build?item.buildDocuments:item.documents) {
+                if (doc.asset.equals(parts[1])) {
+                    document(parent,build?doc.title:item.documentTitle(doc),doc,openParent);
+                    return;
+                }
+            }
+        }
+        openParent.run();
+    }
     void show(){
         LinearLayout content=activity.formPage("about",L10n.tr("关于 CrossDesk"),settings);
         LinearLayout version=activity.section(content,"");value(version,L10n.tr("版本"),applicationVersion());
@@ -89,7 +123,7 @@ final class AboutPages {
         ui.gap(content,16);LinearLayout docs=activity.section(content,L10n.tr("许可与版权声明"));
         for(int i=0;i<item.documents.size();i++){
             if(i>0)ui.divider(docs);LicenseCatalog.Document document=item.documents.get(i);
-            activity.link(docs,item.documentTitle(document),"",()->document(item.documentTitle(document),document,()->component(item,back)));
+            activity.link(docs,item.documentTitle(document),"",()->document("license:"+item.id,item.documentTitle(document),document,()->component(item,back)));
         }
     }
     private void source(){
@@ -102,7 +136,7 @@ final class AboutPages {
         external(info,L10n.tr("查看源码"),catalog.source.optString("sourceURL",catalog.find("crossdesk").sourceURL));ui.divider(info);
         try{
             List<LicenseCatalog.Document> documents=LicenseCatalog.documents(catalog.source.optJSONArray("buildDocuments"));
-            if(!documents.isEmpty())actionLink(info,L10n.tr("构建说明"),()->document(L10n.tr("构建说明"),documents.get(0),this::source));
+            if(!documents.isEmpty())actionLink(info,L10n.tr("构建说明"),()->document("source",L10n.tr("构建说明"),documents.get(0),this::source));
             else external(info,L10n.tr("构建说明"),catalog.source.optString("buildInstructionsURL","https://github.com/kunkundi/crossdesk"));
         }catch(org.json.JSONException error){paragraph(info,L10n.tr("本版本源码信息暂不可用。"),ui.secondary);}
     }
@@ -112,11 +146,11 @@ final class AboutPages {
         LinearLayout docs=activity.section(content,"");
         for(int i=0;i<item.buildDocuments.size();i++){
             if(i>0)ui.divider(docs);LicenseCatalog.Document document=item.buildDocuments.get(i);
-            activity.link(docs,document.title,"",()->document(document.title,document,()->buildSources(item,back)));
+            activity.link(docs,document.title,"",()->document("build:"+item.id,document.title,document,()->buildSources(item,back)));
         }
     }
-    private void document(String title,LicenseCatalog.Document document,Runnable back){
-        try{activity.licenseDocument(title,LicenseCatalog.read(activity,document.asset),back);}catch(java.io.IOException error){unavailable(activity.formPage("license-error",title,back));}
+    private void document(String parent,String title,LicenseCatalog.Document document,Runnable back){
+        try{activity.licenseDocument(parent+"#"+document.asset,title,LicenseCatalog.read(activity,document.asset),back);}catch(java.io.IOException error){unavailable(activity.formPage(parent+"#"+document.asset,title,back));}
     }
     private void value(LinearLayout parent,String label,String value){
         LinearLayout row=ui.row();row.setPadding(ui.dp(16),ui.dp(14),ui.dp(16),ui.dp(14));

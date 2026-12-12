@@ -1,7 +1,10 @@
 package cn.crossdesk.mobile;
 
+import android.app.UiModeManager;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.os.Build;
 
 final class ThemeMode {
     enum Choice {
@@ -27,6 +30,16 @@ final class ThemeMode {
 
     static void save(SharedPreferences preferences, Choice choice) {
         preferences.edit().putString(KEY, choice.value).apply();
+    }
+
+    // Android 12+ also uses the persisted per-app override for the starting window.
+    static void applyToSystem(Context context, Choice choice) {
+        if (Build.VERSION.SDK_INT < 31) return;
+        context.getSystemService(UiModeManager.class).setApplicationNightMode(switch (choice) {
+            case LIGHT -> UiModeManager.MODE_NIGHT_NO;
+            case DARK -> UiModeManager.MODE_NIGHT_YES;
+            case SYSTEM -> UiModeManager.MODE_NIGHT_AUTO;
+        });
     }
 
     static String[] labels() {

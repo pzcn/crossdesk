@@ -24,7 +24,7 @@ final class PrivacyPolicyDocument {
         try{return LicenseCatalog.read(context,"PRIVACY.md");}catch(IOException error){return null;}
     }
     ScrollView view(MobileUi ui){
-        ScrollView scroll=new ScrollView(ui.context);scroll.setBackgroundColor(ui.surface);
+        ScrollView scroll=new ScrollView(ui.context);scroll.setId(R.id.page_scroll);scroll.setBackgroundColor(ui.surface);
         LinearLayout content=ui.column();content.setPadding(ui.dp(20),ui.dp(20),ui.dp(20),ui.dp(20));scroll.addView(content);
         for(String paragraph:text.split("\n\n")){
             paragraph=paragraph.trim();if(paragraph.isEmpty()||paragraph.equals("---"))continue;

@@ -22,7 +22,7 @@ final class AnnouncementView extends ScrollView {
     private final Consumer<AnnouncementInbox.Item> open;
     private final Runnable authorize;
     private final boolean detail;
-    private final long id,revision;
+    final long id,revision;
     private final SimpleDateFormat dates=new SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.getDefault());
     private TextView countLabel;
     private AlertDialog deleteDialog;
@@ -35,7 +35,7 @@ final class AnnouncementView extends ScrollView {
         super(ui.context);this.ui=ui;this.inbox=inbox;this.open=open;this.authorize=authorize;
         detail=selected!=null;id=detail?selected.id:0;revision=detail?selected.revision:0;
         slop=ViewConfiguration.get(getContext()).getScaledTouchSlop();
-        setFillViewport(true);setScrollBarStyle(SCROLLBARS_OUTSIDE_OVERLAY);
+        setId(R.id.page_scroll);setFillViewport(true);setScrollBarStyle(SCROLLBARS_OUTSIDE_OVERLAY);
         content=ui.column();content.setPadding(ui.dp(20),ui.dp(detail?20:16),ui.dp(20),ui.dp(28));
         addView(content,new ScrollView.LayoutParams(-1,-2));
         setOnScrollChangeListener((v,x,y,oldX,oldY)->{if(y>oldY)loadVisiblePage();});

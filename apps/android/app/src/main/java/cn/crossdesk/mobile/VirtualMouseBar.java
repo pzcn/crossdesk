@@ -137,7 +137,7 @@ final class VirtualMouseBar extends LinearLayout {
         key.setPressed(pressed);
         key.setTextColor(pressed ? Color.WHITE : ui.dark ? ui.secondary : 0xB8303640);
         // Narrow only the wheel's visible face; its 44 × 44 dp target remains.
-        GradientDrawable face = ui.background(pressed ? MobileUi.PRIMARY_FILL : ui.dark ? ui.control : 0xFFEDF0F4, 6);
+        GradientDrawable face = ui.background(pressed ? ui.primaryFill : ui.dark ? ui.control : 0xFFEDF0F4, 6);
         float left = ui.dp(index == 0 ? 14 : 6), right = ui.dp(index == 2 ? 14 : 6);
         face.setCornerRadii(new float[]{left,left,right,right,right,right,left,left});
         int horizontal = ui.dp(index == 1 ? 13 : 1), vertical = ui.dp(index == 1 ? 7 : 2);
