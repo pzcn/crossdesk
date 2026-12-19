@@ -297,6 +297,7 @@ void PlatformMouseController::UpdateDisplayInfoList(
 }
 
 int PlatformMouseController::Destroy() {
+  CancelTouchpad();
   finger_.reset();
   ClearTouchTapHistory();
   if (touch_device_) destroy_touch(static_cast<HSYNTHETICPOINTERDEVICE>(touch_device_));

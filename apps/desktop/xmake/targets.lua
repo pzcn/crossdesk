@@ -172,6 +172,17 @@ function setup_targets()
             add_files("apps/desktop/src/platform/linux/path_backend.cpp")
         end
 
+    target("native_touchpad_test")
+        set_kind("binary")
+        set_default(false)
+        set_languages("c++20")
+        add_deps("crossdesk_wire")
+        add_includedirs("apps/desktop/src/gui", "apps/desktop/src/device_controller",
+                        "apps/desktop/src/common")
+        add_files("apps/desktop/tests/native_touchpad_test.cpp",
+                  "apps/desktop/src/gui/features/input/remote_input_dispatcher.cpp")
+        if is_os("linux") then add_syslinks("pthread") end
+
     target("macos_keyboard_modifier_state_test")
         set_kind("binary")
         set_default(false)

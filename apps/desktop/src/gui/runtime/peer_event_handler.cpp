@@ -582,6 +582,7 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
           props->wayland_share_ended_ = false;
           props->relative_mouse_supported_ = false;
           props->precise_wheel_supported_ = false;
+          props->native_touchpad_supported_ = false;
           props->side_buttons_supported_ = false;
           props->supports_text_input_ = false;
           props->keyboard_layout_mode_ = KeyboardLayoutMode::Physical;
@@ -865,6 +866,7 @@ nlohmann::json GuiRuntime::BuildHostInformation(bool advertise_trust,
   action.i.supports_separate_display_cursor = action.i.supports_display_windows;
   action.i.supports_relative_mouse = HostSupportsRelativeMouse();
   action.i.supports_precise_wheel = ClientPlatform() == HostPlatform::Windows;
+  action.i.supports_native_touchpad = devices_.SupportsNativeTouchpad();
   action.i.supports_side_buttons = true;
   action.i.supports_deskhub_preview = true;
   action.i.supports_deskhub_resolution = true;

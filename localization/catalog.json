@@ -20339,6 +20339,21 @@
       "tr": "CrossDesk’in bilinmeyen uygulamaları yüklemesine izin verin, ardından dönüp tekrar deneyin.",
       "he": "יש לאפשר ל-CrossDesk להתקין אפליקציות לא מוכרות, לחזור ולנסות שוב.",
       "vi": "Cho phép CrossDesk cài đặt ứng dụng không xác định, sau đó quay lại và thử lại."
+    },
+    "原生触控板": {
+      "zh-Hans": "原生触控板",
+      "en": "Native touchpad",
+      "ru": "Системные жесты тачпада",
+      "zh-Hant": "原生觸控板",
+      "ja": "ネイティブトラックパッド",
+      "ko": "기본 터치패드 제스처",
+      "de": "Native Touchpad-Gesten",
+      "fr": "Gestes natifs du pavé tactile",
+      "es": "Gestos nativos del panel táctil",
+      "pt-BR": "Gestos nativos do touchpad",
+      "tr": "Yerel dokunmatik yüzey",
+      "he": "מחוות משטח מגע מובנות",
+      "vi": "Cử chỉ bàn di chuột gốc"
     }
   },
   "desktop": {
@@ -20749,7 +20764,8 @@
     "server_switch_failed": "连接失败",
     "server_tls": "服务器证书无效或已过期",
     "server_recovery": "请先在原服务器完成密码修改。",
-    "invert_wheel": "翻转滚轮方向"
+    "invert_wheel": "翻转滚轮方向",
+    "native_touchpad": "原生触控板"
   },
   "slint": [
     "此端口已被占用，",
@@ -21045,7 +21061,8 @@
     "被控端",
     "采集方式",
     "翻转滚轮方向",
-    "此账号未设置密码"
+    "此账号未设置密码",
+    "原生触控板"
   ],
   "platforms": {
     "desktop": [
@@ -21869,7 +21886,8 @@
       "映射方案",
       "快捷键习惯",
       "物理位置",
-      "自定义"
+      "自定义",
+      "原生触控板"
     ],
     "android": [
       "主题模式",

@@ -43,6 +43,10 @@ class MouseController : public DeviceController {
   virtual int SendMouseCommand(RemoteAction remote_action, int display_index,
                                uint64_t modifier_flags = 0) = 0;
   virtual bool SupportsNativeTouch() const { return false; }
+  // A precision touchpad uses device coordinates and the existing mouse position.
+  virtual bool ProbeNativeTouchpad() { return false; }
+  virtual bool InjectTouchpad(const std::vector<TouchContact>&, uint32_t) { return false; }
+  virtual void CancelTouchpad() {}
   virtual bool UsesWaylandPointer() const { return false; }
   // Complete frame for one device. Unchanged contacts have phase stationary.
   virtual bool InjectTouch(const std::vector<TouchContact>&, const DisplayInfo&) { return false; }

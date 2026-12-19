@@ -94,6 +94,7 @@
 #include <CoreGraphics/CGEventSource.h>
 
 #include "platform/macos/runtime_daemon.h"
+#include "platform/macos/gui/runtime/mac_touchpad.h"
 #include "platform/macos/gui/tray/mac_tray.h"
 #include "platform/macos/gui/video_frame_scheduler.h"
 #include "platform/macos/gui/metal_video_renderer.h"
@@ -1331,6 +1332,9 @@ struct GuiApplication::StreamView {
   std::future<bool> unlock_saved;
   bool was_visible = false;
   slint::ComponentHandle<ui::StreamWindow> window = ui::StreamWindow::create();
+#ifdef __APPLE__
+  std::unique_ptr<MacTouchpad> touchpad;
+#endif
 
   bool Visible() const {
     return window->window().is_visible() && !window->window().is_minimized();
@@ -1477,6 +1481,9 @@ struct GuiApplication::StreamView {
   }
 
   ~StreamView() {
+#ifdef __APPLE__
+    touchpad.reset();
+#endif
 #ifndef __OHOS__
     if (sensitivity_capture == SensitivityCapture::Active)
       window->window().set_relative_mouse_capture(false);
@@ -3471,6 +3478,17 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     state.notice.clear();
   });
 #if defined(__APPLE__)
+  stream->set_native_touchpad_enabled(
+      remote_display_settings_.GetToolbarPreferences(view.session->device_preference_key_).native_touchpad);
+  stream->on_save_native_touchpad([this, &view](bool enabled) {
+    SaveToolbarPreference(*view.session, &ToolbarPreferences::native_touchpad, enabled);
+    for (auto& [_, other] : ui_->streams) {
+      if (other.session->device_preference_key_ == view.session->device_preference_key_) {
+        other.window->set_native_touchpad_enabled(enabled);
+        if (!enabled) other.touchpad.reset();
+      }
+    }
+  });
   stream->on_fullscreen_video_inset([&view](float width, float height) {
     return StreamWindowVideoTransitionInset(view.window->window().appkit_view(), width, height);
   });
@@ -6713,6 +6731,48 @@ void GuiApplication::SyncStreamDisplayTabs(StreamView& view, bool connected) {
   stream->set_selected_display(selected);
 }
 
+#ifdef __APPLE__
+void GuiApplication::SyncNativeTouchpad(StreamView& view) {
+  const auto& props = view.session;
+  auto& window = view.window;
+  const bool available = props->native_touchpad_supported_ && !props->view_only_ &&
+                         props->connection_status_ == MiniRtcConnectionConnected;
+  window->set_native_touchpad_available(available);
+  if (!available || !window->get_native_touchpad_enabled() || window->get_game_mode_enabled() ||
+      !props->control_mouse_ || !view.Visible()) {
+    view.touchpad.reset();
+    return;
+  }
+  if (!view.touchpad) {
+    auto* native = window->window().appkit_view();
+    if (!native) return;
+    view.touchpad = std::make_unique<MacTouchpad>(native, [this, &view](const RemoteAction& frame) {
+      const auto& session = view.session;
+      // Cancellation belongs to the original peer even after focus changes.
+      if (!frame.contacts.empty()) {
+        if (!session->native_touchpad_supported_ || !view.window->get_native_touchpad_enabled() ||
+            view.window->get_game_mode_enabled() || !view.window->get_remote_cursor_over_frame() ||
+            !ui_->pressed_mouse_buttons.empty() || privacy_.Snapshot().input_blocked ||
+            !AcceptStreamInput(view)) return false;
+        if (frame.contacts.front().phase == TouchPhase::down) FlushPointerMove();
+      }
+      std::shared_lock lock(remote_sessions_mutex_);
+      const auto it = remote_sessions_.find(session->remote_id_);
+      if (it == remote_sessions_.end() || it->second != session || !session->peer_ ||
+          session->closing_ || session->connection_status_ != MiniRtcConnectionConnected)
+        return false;
+      const auto message = frame.to_json();
+      return !message.empty() && MiniRtcSendReliableDataFrame(
+          session->peer_, message.data(), message.size(), session->mouse_label_.c_str()) == 0;
+    });
+  }
+  if (!window->get_window_active() || !window->get_remote_cursor_over_frame())
+    view.touchpad->Cancel();
+  else
+    view.touchpad->Refresh();
+}
+#endif
+
 void GuiApplication::SyncStreamWindow(StreamView& view) {
   SyncSessionUnlock(view);
   auto& stream = view.window;
@@ -6872,6 +6932,9 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
               : std::string{}));
   stream->set_mouse_control_enabled(props->control_mouse_);
   stream->set_view_only(props->view_only_);
+#ifdef __APPLE__
+  SyncNativeTouchpad(view);
+#endif
   if (props->toolbar_save_failed_.exchange(false))
     stream->invoke_show_drop_error(UiText(
         localization::Literal("保存失败，请重试", localization_language_index_)));
@@ -9657,6 +9720,9 @@ void GuiApplication::ReleasePressedInput(bool preserve_local_ui) {
   ResetPointerMotion();
   keyboard_.ForceReleasePressedKeys();
   auto* view = FindStreamView(controlled_remote_id_);
+#ifdef __APPLE__
+  if (view && view->touchpad) view->touchpad->Cancel();
+#endif
 #ifndef __OHOS__
   if (view) view->file_drag.reset();
 #endif

@@ -20,6 +20,7 @@ RemoteInputDispatcher::~RemoteInputDispatcher() { Stop(); }
 
 bool RemoteInputDispatcher::Accepts(const RemoteAction& action) {
   return action.type == ControlType::touch_frame ||
+         action.type == ControlType::touchpad_frame ||
          action.type == ControlType::mouse ||
          action.type == ControlType::keyboard ||
          action.type == ControlType::keyboard_state ||
@@ -64,11 +65,12 @@ RemoteInputDispatcher::Result RemoteInputDispatcher::Push(
   }
   // Replace only a matching set of moves. A finger entering or leaving the
   // surface must be delivered in order even if the native injector is busy.
-  if (!completion && action.type == ControlType::touch_frame && !action.contacts.empty() &&
+  if (!completion && (action.type == ControlType::touch_frame ||
+                      action.type == ControlType::touchpad_frame) && !action.contacts.empty() &&
       !pending_.empty()) {
     auto& tail = pending_.back();
     if (tail.IsInput() && !tail.completion && tail.id == id &&
-        tail.action->type == ControlType::touch_frame && tail.action->touch_display == action.touch_display &&
+        tail.action->type == action.type && tail.action->touch_display == action.touch_display &&
         std::equal(action.contacts.begin(), action.contacts.end(),
                    tail.action->contacts.begin(), tail.action->contacts.end(), [](const auto& a, const auto& b) {
                      return !a.pen && !b.pen && a.id == b.id &&

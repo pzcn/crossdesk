@@ -21,6 +21,7 @@ struct ToolbarPreferences {
   bool audio = true;
   bool fullscreen = false;
   bool lock_remote = false;
+  bool native_touchpad = true;
 };
 
 class RemoteDisplaySettingsStore {

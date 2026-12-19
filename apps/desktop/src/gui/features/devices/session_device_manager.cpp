@@ -677,6 +677,7 @@ bool SessionDeviceManager::SyncDisplayInfo() {
     std::lock_guard lock(mouse_controller_mutex_);
     if (mouse_controller_) {
       touch_.Cancel(mouse_controller_);
+      touchpad_.Cancel(mouse_controller_);
       mouse_controller_->UpdateDisplayInfoList(displays);
     }
   }
@@ -784,6 +785,8 @@ int SessionDeviceManager::StopMouseController(bool force) {
   std::lock_guard lock(mouse_controller_mutex_);
   if (mouse_controller_) {
     touch_.Cancel(mouse_controller_);
+    touchpad_.Cancel(mouse_controller_);
+    native_touchpad_available_ = false;
     mouse_controller_->Destroy();
     touch_ = {};
     delete mouse_controller_;
@@ -1147,6 +1150,7 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress,
   const auto now = std::chrono::steady_clock::now();
   if (!owner_.mouse_controller_is_started_) {
     native_touch_available_ = false;
+    native_touchpad_available_ = false;
     next_touch_probe_ = {};
   } else if (!controllers.empty() && now >= next_touch_probe_) {
     // An input worker can be inside a native injection call. Keep pumping
@@ -1155,12 +1159,15 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress,
     if (lock) {
       next_touch_probe_ = now + std::chrono::seconds(1);
       const bool available = mouse_controller_ && mouse_controller_->SupportsNativeTouch();
+      const bool pad_available = available && mouse_controller_->ProbeNativeTouchpad();
+      if (!pad_available) touchpad_.Cancel(mouse_controller_);
       const bool wayland_pointer = mouse_controller_ && mouse_controller_->UsesWaylandPointer();
       if (!available) touch_.Cancel(mouse_controller_);
       lock.unlock();
       const bool touch_changed = native_touch_available_.exchange(available) != available;
+      const bool pad_changed = native_touchpad_available_.exchange(pad_available) != pad_available;
       const bool backend_changed = uses_wayland_pointer_.exchange(wayland_pointer) != wayland_pointer;
-      if (touch_changed || backend_changed) {
+      if (touch_changed || pad_changed || backend_changed) {
         for (const auto& peer : controllers)
           if (owner_.IsAuthorizedController(peer)) owner_.AnnounceHostCapabilities(peer);
       }
@@ -1193,7 +1200,10 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress,
 #ifdef _WIN32
   if (owner_.mouse_controller_is_started_ && !controllers.empty()) {
     std::unique_lock lock(mouse_controller_mutex_, std::try_to_lock);
-    if (lock && mouse_controller_) touch_.RefreshStationaryContacts(*mouse_controller_, now);
+    if (lock && mouse_controller_) {
+      touch_.RefreshStationaryContacts(*mouse_controller_, now);
+      touchpad_.Expire(mouse_controller_, now);
+    }
   }
   if (publish_display) {
     capture_restart_pending_ = true;
@@ -1355,7 +1365,14 @@ bool SessionDeviceManager::SendMacKeyboardCommand(const KeyboardKey& key, bool d
 
 bool SessionDeviceManager::ReleaseTouch(const std::string& id) {
   std::lock_guard lock(mouse_controller_mutex_);
+  touchpad_.Cancel(mouse_controller_, id);
   return !touch_.OwnedBy(id) || touch_.Cancel(mouse_controller_);
+}
+
+InputOutcome SessionDeviceManager::ApplyTouchpad(const std::string& id, const RemoteAction& action) {
+  std::lock_guard lock(mouse_controller_mutex_);
+  if (!mouse_controller_ || !native_touchpad_available_) return InputOutcome::ignored;
+  return touchpad_.Apply(*mouse_controller_, id, action);
 }
 
 InputOutcome SessionDeviceManager::ApplyTouch(const std::string& id,

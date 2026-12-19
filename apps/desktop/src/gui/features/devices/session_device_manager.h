@@ -30,6 +30,7 @@
 #include "features/input/captured_keyboard_queue.h"
 #include "features/input/remote_mouse_buttons.h"
 #include "native_touch_session.h"
+#include "native_touchpad_session.h"
 #include "screen_sharing_power.h"
 #include "speaker_capture_controller.h"
 #ifdef __APPLE__
@@ -153,6 +154,8 @@ public:
 #endif
   }
   bool SupportsNativeTouch() const { return native_touch_available_; }
+  bool SupportsNativeTouchpad() const { return native_touchpad_available_; }
+  InputOutcome ApplyTouchpad(const std::string& id, const RemoteAction& action);
   const char* CaptureMethod() const { return capture_method_.load(); }
   bool WaylandShareEnded() const { return wayland_share_ended_.load(); }
   bool UsesWaylandPointer() const { return uses_wayland_pointer_; }
@@ -256,6 +259,8 @@ private:
   std::atomic<bool> uses_wayland_pointer_{false};
   std::chrono::steady_clock::time_point next_touch_probe_{};
   NativeTouchSession touch_;
+  NativeTouchpadSession touchpad_;
+  std::atomic<bool> native_touchpad_available_{false};
   KeyboardCapturer *keyboard_capturer_ = nullptr;
   // Guards display_info_list_ (UI thread writes, transport threads read).
   mutable std::mutex display_info_mutex_;

@@ -487,7 +487,8 @@ void PeerEventHandler::OnReceiveDataBuffer(
   }
   if (RemoteInputDispatcher::Accepts(remote_action)) {
     if (!runtime->IsAuthorizedController(remote_id)) return;
-    if (remote_action.type == ControlType::touch_frame && source_id != runtime->mouse_label_) return;
+    if ((remote_action.type == ControlType::touch_frame ||
+         remote_action.type == ControlType::touchpad_frame) && source_id != runtime->mouse_label_) return;
     if (remote_action.type == ControlType::text_input &&
         source_id != runtime->keyboard_label_) return;
     if (runtime->remote_input_.Push(remote_id, remote_action) ==
@@ -625,6 +626,8 @@ void PeerEventHandler::OnReceiveDataBuffer(
         props->display_windows_reported_ = remote_action.i.display_windows_reported;
         props->relative_mouse_supported_ = remote_action.i.supports_relative_mouse;
         props->precise_wheel_supported_ = remote_action.i.supports_precise_wheel;
+        props->native_touchpad_supported_ = remote_action.i.platform == HostPlatform::Windows &&
+                                            remote_action.i.supports_native_touchpad;
         props->side_buttons_supported_ = remote_action.i.supports_side_buttons;
         const auto platform = remote_action.i.platform;
         auto layout_mode = KeyboardLayoutMode::Physical;
@@ -836,6 +839,8 @@ InputOutcome GuiRuntime::ApplyRemoteInput(const std::string& remote_id,
     return InputOutcome::ignored;
   }
 
+  if (remote_action.type == ControlType::touchpad_frame)
+    return devices_.ApplyTouchpad(remote_id, remote_action);
   int display = remote_action.mouse_display;
   if (remote_action.type == ControlType::touch_frame ||
       (remote_action.type == ControlType::mouse && display < 0)) {

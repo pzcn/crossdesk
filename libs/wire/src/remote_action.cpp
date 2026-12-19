@@ -132,6 +132,7 @@ void ResetHostInfo(HostInfo& info) {
   info.wayland_share_ended = false;
   info.supports_relative_mouse = false;
   info.supports_precise_wheel = false;
+  info.supports_native_touchpad = false;
   info.supports_side_buttons = false;
   info.supports_display_windows = false;
   info.supports_display_input = false;
@@ -265,9 +266,12 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
   json object;
   object["type"] = action.type;
   switch (action.type) {
+    case ControlType::touchpad_frame:
     case ControlType::touch_frame: {
+      const bool pad = action.type == ControlType::touchpad_frame;
+      if (pad && !ValidTouchpadFrame(action.contacts)) return {};
       auto points = json::array();
-      if (action.touch_display < 0 || action.contacts.size() > kMaxTouchContacts) return {};
+      if ((!pad && action.touch_display < 0) || action.contacts.size() > kMaxTouchContacts) return {};
       uint32_t used = 0;
       for (const auto& p : action.contacts) {
         if (p.id < 0 || p.id > 31 || (used & (1u << p.id)) ||
@@ -286,7 +290,8 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
         }
       }
       object["contacts"] = std::move(points);
-      object["display"] = action.touch_display;
+      if (pad) object["sample_ms"] = action.touchpad_ms;
+      else object["display"] = action.touch_display;
       break;
     }
     case ControlType::mouse:
@@ -483,6 +488,7 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"supports_separate_display_cursor", action.i.supports_separate_display_cursor},
           {"supports_relative_mouse", action.i.supports_relative_mouse},
           {"supports_precise_wheel", action.i.supports_precise_wheel},
+          {"supports_native_touchpad", action.i.supports_native_touchpad},
           {"supports_side_buttons", action.i.supports_side_buttons},
           {"supports_deskhub_preview", action.i.supports_deskhub_preview},
           {"supports_deskhub_resolution", action.i.supports_deskhub_resolution},
@@ -546,11 +552,17 @@ bool RemoteAction::FromJson(const std::string& json_string,
         }
         break;
       }
+      case ControlType::touchpad_frame:
       case ControlType::touch_frame: {
+        const bool pad = output.type == ControlType::touchpad_frame;
         const auto& points = object.at("contacts");
         int64_t display = 0;
-        if (!ReadInteger(object, "display", 0, INT32_MAX, display) ||
-            !points.is_array() || points.size() > kMaxTouchContacts) return false;
+        if (pad) {
+          int64_t sample = 0;
+          if (!ReadInteger(object, "sample_ms", 0, UINT32_MAX, sample)) return false;
+          output.touchpad_ms = static_cast<uint32_t>(sample);
+        } else if (!ReadInteger(object, "display", 0, INT32_MAX, display)) return false;
+        if (!points.is_array() || points.size() > kMaxTouchContacts) return false;
         output.touch_display = int(display);
         output.contacts.clear();
         uint32_t used = 0;
@@ -572,6 +584,7 @@ bool RemoteAction::FromJson(const std::string& json_string,
           }
           output.contacts.push_back(contact);
         }
+        if (pad && !ValidTouchpadFrame(output.contacts)) return false;
         break;
       }
       case ControlType::mouse: {
@@ -905,6 +918,7 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.i.display_windows_reported = host_info_object.contains("supports_display_windows");
         output.i.supports_display_windows = host_info_object.value("supports_display_windows", false);
         output.i.supports_precise_wheel = host_info_object.value("supports_precise_wheel", false);
+        output.i.supports_native_touchpad = host_info_object.value("supports_native_touchpad", false);
         output.i.supports_side_buttons = host_info_object.value("supports_side_buttons", false);
         output.i.supports_relative_mouse =
             host_info_object.value("supports_relative_mouse", false);

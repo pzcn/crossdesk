@@ -46,6 +46,7 @@ enum ControlType {
   display_windows = 21,
   disconnect_lock_request = 22,
   disconnect_lock_result = 23,
+  touchpad_frame = 24,
 };
 
 enum class MicrophoneState { off, ready, busy, unavailable };
@@ -100,6 +101,7 @@ inline constexpr float kMaxRelativeMouseDelta = 10000.0f;
 // stationary is used only in reconstructed host frames.
 enum class TouchPhase { down, move, up, cancel, stationary };
 inline constexpr int kMaxTouchContacts = 10;
+inline constexpr int kMaxTouchpadContacts = 5;
 enum PenFlags { pen_barrel = 1, pen_eraser = 2 };
 struct PenSample {
   float pressure;  // Normalized to [0, 1].
@@ -109,9 +111,25 @@ struct PenSample {
 struct TouchContact {
   int id;
   TouchPhase phase;
-  float x, y;  // Normalized within the selected display.
+  float x, y;  // Normalized within the display or touchpad, origin at top left.
   std::optional<PenSample> pen{};
 };
+
+// Touchpad gestures use complete snapshots. Slot i identifies the same finger
+// from down through up. A change of fingers starts a new gesture.
+inline bool ValidTouchpadFrame(const std::vector<TouchContact>& points) {
+  if (points.empty()) return true;  // Cancel all contacts for this controller.
+  if (points.size() < 2 || points.size() > kMaxTouchpadContacts) return false;
+  const auto phase = points.front().phase;
+  if (phase != TouchPhase::down && phase != TouchPhase::move && phase != TouchPhase::up)
+    return false;
+  for (std::size_t i = 0; i < points.size(); ++i) {
+    const auto& p = points[i];
+    if (p.id != static_cast<int>(i) || p.phase != phase || p.pen ||
+        !(p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1)) return false;
+  }
+  return true;
+}
 
 struct Mouse {
   float x;
@@ -239,6 +257,7 @@ struct HostInfo {
   bool supports_text_input;
   bool supports_relative_mouse;
   bool supports_precise_wheel;
+  bool supports_native_touchpad;
   bool supports_side_buttons;
   bool supports_display_windows;
   bool supports_display_input;
@@ -364,6 +383,7 @@ struct RemoteAction {
   // Changed contacts in one sampling frame. An empty frame cancels the gesture.
   std::vector<TouchContact> contacts;
   int touch_display = 0;
+  uint32_t touchpad_ms = 0;  // Sender's monotonic sample time, modulo 2^32.
   // Optional host information extension, also returned with resolution status.
   std::vector<DisplayResolutionInfo> display_resolutions;
   DisplayResolutionChange resolution_change;
