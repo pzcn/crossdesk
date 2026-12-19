@@ -45,8 +45,10 @@ class NativeTouchpadSession {
     }
     // Keep finger velocity independent of network jitter. Unsigned subtraction
     // handles wraparound. Never feed a remote clock directly into User32.
-    const uint32_t elapsed = phase == TouchPhase::down ? 1u :
-        std::clamp(frame.touchpad_ms - last_sample_, 1u, 1000u);
+    // A queued event can predate the most recent stationary refresh.
+    const uint32_t delta = frame.touchpad_ms - last_sample_;
+    const uint32_t elapsed = phase == TouchPhase::down || delta > 0x7fffffffu
+        ? 1u : std::clamp(delta, 1u, 1000u);
     if (!mouse.InjectTouchpad(frame.contacts, elapsed)) {
       Cancel(&mouse);
       return InputOutcome::failed;

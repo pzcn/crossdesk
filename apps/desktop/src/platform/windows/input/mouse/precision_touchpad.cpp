@@ -96,9 +96,9 @@ bool PlatformMouseController::InjectTouchpad(const std::vector<TouchContact>& fr
   if (inject(touchpad_device_, pointers, static_cast<UINT32>(frame.size()))) return true;
   const auto error = GetLastError();
   CancelTouchpad();
-  // Withdraw the capability at the next device poll. Reconnect to retry a
-  // rejected stream, but allow transient desktop changes to recover in place.
-  touchpad_failed_ = !IsDesktopTransitionInputError(error);
+  // Creation may still succeed when injection is denied. Do not advertise
+  // the rejected device again on the next poll and swallow more scrolls.
+  touchpad_failed_ = true;
   LOG_WARN("Precision touchpad injection failed, error={}", error);
   return false;
 }

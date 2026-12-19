@@ -6748,22 +6748,46 @@ void GuiApplication::SyncNativeTouchpad(StreamView& view) {
     if (!native) return;
     view.touchpad = std::make_unique<MacTouchpad>(native, [this, &view](const RemoteAction& frame) {
       const auto& session = view.session;
+      std::optional<VideoPoint> anchor;
       // Cancellation belongs to the original peer even after focus changes.
       if (!frame.contacts.empty()) {
         if (!session->native_touchpad_supported_ || !view.window->get_native_touchpad_enabled() ||
             view.window->get_game_mode_enabled() || !view.window->get_remote_cursor_over_frame() ||
+            view.WaitingForSensitivityReentry() || view.window->get_fullscreen_transitioning() ||
             !ui_->pressed_mouse_buttons.empty() || privacy_.Snapshot().input_blocked ||
             !AcceptStreamInput(view)) return false;
-        if (frame.contacts.front().phase == TouchPhase::down) FlushPointerMove();
+        if (frame.contacts.front().phase == TouchPhase::down) {
+          auto local = StreamPointerPosition(view.window->window());
+          if (!local) return false;
+          anchor = MapRemotePointer(*session, local->x, local->y - view.window->get_video_area_top());
+          if (!anchor) return false;
+          FlushPointerMove();
+        }
       }
       std::shared_lock lock(remote_sessions_mutex_);
       const auto it = remote_sessions_.find(session->remote_id_);
       if (it == remote_sessions_.end() || it->second != session || !session->peer_ ||
           session->closing_ || session->connection_status_ != MiniRtcConnectionConnected)
         return false;
-      const auto message = frame.to_json();
-      return !message.empty() && MiniRtcSendReliableDataFrame(
-          session->peer_, message.data(), message.size(), session->mouse_label_.c_str()) == 0;
+      const auto send = [&](const RemoteAction& action) {
+        const auto message = action.to_json();
+        return !message.empty() && MiniRtcSendReliableDataFrame(
+            session->peer_, message.data(), message.size(), session->mouse_label_.c_str()) == 0;
+      };
+      if (anchor) {
+        // Windows targets the window under the cursor. Order its position
+        // before the first contacts, even if the last hover was lost or late.
+        RemoteAction position{};
+        position.type = ControlType::mouse;
+        position.m = {};
+        position.m.flag = MouseFlag::move;
+        position.m.x = anchor->x;
+        position.m.y = anchor->y;
+        position.mouse_display = ui_->PointerDisplay(*session);
+        position.pointer_sequence = ++pointer_sequence_;
+        if (!send(position)) return false;
+      }
+      return send(frame);
     });
   }
   if (!window->get_window_active() || !window->get_remote_cursor_over_frame())

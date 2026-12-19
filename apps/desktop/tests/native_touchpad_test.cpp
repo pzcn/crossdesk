@@ -78,6 +78,11 @@ int main() {
   CHECK(session.Apply(device, "a", sent[1]) == InputOutcome::applied);
   CHECK(device.elapsed.back() == 8 && device.samples.back()[0].x == fingers[0].x &&
         device.samples.back()[1].y == fingers[1].y);
+  CHECK(session.Apply(device, "a", sent[2]) == InputOutcome::applied);
+  auto delayed = sent[1];
+  delayed.touchpad_ms = sent[2].touchpad_ms - 1;
+  CHECK(session.Apply(device, "a", delayed) == InputOutcome::applied);
+  CHECK(device.elapsed.back() == 1);
   CHECK(session.Apply(device, "a", sent[3]) == InputOutcome::applied);
   CHECK(device.samples.back()[0].phase == TouchPhase::up);
   CHECK(session.Apply(device, "b", sent[4], now) == InputOutcome::applied);
@@ -90,13 +95,28 @@ int main() {
   CHECK(device.cancelled == 2);
   device.fail = false;
 
-  // Real dispatcher path, including disconnect cleanup.
+  // The reliable cursor position must precede the gesture and defeat a
+  // delayed hover on the other channel.
+  std::vector<ControlType> order;
   RemoteInputDispatcher dispatcher(
-      [&](const auto& id, const auto& frame) { return session.Apply(device, id, frame); },
+      [&](const auto& id, const auto& frame) {
+        order.push_back(frame.type);
+        if (frame.type == ControlType::mouse) return InputOutcome::applied;
+        return session.Apply(device, id, frame);
+      },
       [&](const auto& id) { session.Cancel(&device, id); return InputOutcome::applied; });
   dispatcher.Connect("a");
+  RemoteAction position{};
+  position.type = ControlType::mouse;
+  position.m = {};
+  position.m.flag = MouseFlag::move;
+  position.pointer_sequence = 2;
+  CHECK(dispatcher.Push("a", position) == RemoteInputDispatcher::Result::queued);
   CHECK(dispatcher.Push("a", sent[0]) == RemoteInputDispatcher::Result::queued);
+  position.pointer_sequence = 1;
+  CHECK(dispatcher.Push("a", position) == RemoteInputDispatcher::Result::rejected);
   dispatcher.WaitIdle();
+  CHECK(order.size() == 2 && order[0] == ControlType::mouse && order[1] == ControlType::touchpad_frame);
   CHECK(device.samples.back().front().phase == TouchPhase::down);
   dispatcher.Disconnect("a");
   dispatcher.WaitIdle();
