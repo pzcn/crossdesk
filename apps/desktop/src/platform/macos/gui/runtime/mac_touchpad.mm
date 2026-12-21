@@ -4,6 +4,8 @@
 
 #include <algorithm>
 
+#include "rd_log.h"
+
 namespace crossdesk {
 namespace {
 uint32_t Milliseconds(NSTimeInterval uptime) {
@@ -17,13 +19,15 @@ struct MacTouchpad::Monitor {
   NSArray* identities = nil;
   NSTouchTypeMask old_types;
   TouchpadSender sender;
+  bool reported_pinch = false;
 
   Monitor(NSView* target, TouchpadSender::Send send)
       : view(target), old_types(target.allowedTouchTypes), sender(std::move(send)) {
     // winit owns this view. Observe indirect touches without replacing its
     // responder or interfering with the ordinary click and pointer paths.
     target.allowedTouchTypes = old_types | NSTouchTypeMaskIndirect;
-    token = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskGesture | NSEventMaskScrollWheel
+    token = [NSEvent addLocalMonitorForEventsMatchingMask:
+        NSEventMaskGesture | NSEventMaskMagnify | NSEventMaskScrollWheel
         handler:^NSEvent*(NSEvent* event) {
           return this->Handle(event);
         }];
@@ -52,7 +56,25 @@ struct MacTouchpad::Monitor {
                                fresh, event.momentumPhase != NSEventPhaseNone)) return nil;
       return event;
     }
-    Samples(event);
+    if (event.type == NSEventTypeMagnify) {
+      const auto phase = event.phase;
+      TouchPhase step;
+      if (phase & NSEventPhaseCancelled) step = TouchPhase::cancel;
+      else if (phase & NSEventPhaseEnded) step = TouchPhase::up;
+      else if (phase & NSEventPhaseBegan) step = TouchPhase::down;
+      else if (phase & NSEventPhaseChanged) step = TouchPhase::move;
+      else return event;
+      if (!sender.Magnify(step, event.magnification, Milliseconds(event.timestamp)))
+        return event;
+      identities = nil;
+      if (!reported_pinch && step == TouchPhase::move) {
+        LOG_INFO("Forwarded macOS magnification as a precision touchpad gesture");
+        reported_pinch = true;
+      }
+      return nil;
+    }
+    // Raw touch endings can precede the last magnify delta.
+    if (!sender.Magnifying()) Samples(event);
     return event;
   }
 

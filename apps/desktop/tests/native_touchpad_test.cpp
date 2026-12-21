@@ -1,4 +1,5 @@
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <limits>
 
@@ -138,5 +139,70 @@ int main() {
   bad = sent[0];
   bad.contacts.front().pen = PenSample{};
   CHECK(bad.to_json().empty());
+
+  // Magnify-only delivery: the Windows session sees a stable two-contact
+  // gesture even if AppKit never supplied a raw touch-began event.
+  sent.clear();
+  CHECK(!sender.Magnify(TouchPhase::move, .1, 190));
+  CHECK(sender.Magnify(TouchPhase::down, .05, 200));
+  CHECK(sender.Magnifying() && sent.size() == 2);
+  CHECK(sent[0].contacts[0].phase == TouchPhase::down);
+  const auto span = [](const RemoteAction& frame) {
+    return frame.contacts[1].x - frame.contacts[0].x;
+  };
+  const auto close = [](double a, double b) { return std::abs(a - b) < 1e-5; };
+  CHECK(close(span(sent[1]), span(sent[0]) * 1.05));
+  CHECK(sender.Magnify(TouchPhase::move, .25, 210));
+  CHECK(close(span(sent.back()), span(sent[0]) * 1.30));
+  sender.Refresh(310);
+  CHECK(sender.Magnifying() && close(span(sent.back()), span(sent[0]) * 1.30));
+  CHECK(sender.Magnify(TouchPhase::move, -.5, 320));
+  CHECK(close(span(sent.back()), span(sent[0]) * .80));
+  CHECK(sender.Magnify(TouchPhase::up, -.1, 330));
+  CHECK(!sender.Active() && !sender.Magnifying());
+  CHECK(sent.back().contacts[0].phase == TouchPhase::up);
+  CHECK(close(span(sent.back()), span(sent[0]) * .70));
+  CHECK(!sender.ConsumeScroll(true, true, true, false));
+  for (const auto& frame : sent) {
+    CHECK(session.Apply(device, "mac", frame) == InputOutcome::applied);
+    const auto& pair = device.samples.back();
+    CHECK(pair.size() == 2 && pair[0].id == 0 && pair[1].id == 1);
+    CHECK(close(pair[0].x + pair[1].x, 1) && pair[0].y == .5f && pair[1].y == .5f);
+  }
+
+  // Interleaved raw and recognized events must not create a second down,
+  // double the zoom, or move the midpoint when a finger hits the edge.
+  sent.clear();
+  sender.Sample({{0, TouchPhase::down, .125f, .25f},
+                 {1, TouchPhase::down, .625f, .75f}}, 340);
+  CHECK(sender.Magnify(TouchPhase::down, 0, 341));
+  sender.Sample(fingers, 342);
+  CHECK(sent.size() == 1);
+  CHECK(sender.Magnify(TouchPhase::move, 10, 350));
+  CHECK(sent.size() == 2 && sent.back().contacts[0].phase == TouchPhase::move);
+  CHECK(close(sent.back().contacts[0].x, 0) && close(sent.back().contacts[1].x, .75));
+  CHECK(close(sent.back().contacts[0].y + sent.back().contacts[1].y, 1));
+  CHECK(sender.Magnify(TouchPhase::move, -10, 360));
+  CHECK(span(sent.back()) > 0 && span(sent.back()) < span(sent.front()));
+  CHECK(sender.Magnify(TouchPhase::cancel, 0, 370));
+  CHECK(!sender.Active() && !sender.Magnifying() && sent.back().contacts.empty());
+  CHECK(!sender.Magnify(TouchPhase::move, .2, 380));
+  CHECK(!sender.ConsumeScroll(true, true, false, false));
+  sender.Sample(fingers, 390);
+  CHECK(sent.back().contacts.front().phase == TouchPhase::down);
+  sender.End(400);
+
+  writable = false;
+  CHECK(!sender.Magnify(TouchPhase::down, .1, 410));
+  CHECK(!sender.Magnifying() && !sender.ConsumeScroll(true, true, true, false));
+  writable = true;
+  CHECK(sender.Magnify(TouchPhase::down, 0, 420));
+  writable = false;
+  CHECK(!sender.Magnify(TouchPhase::move, .1, 430));
+  CHECK(!sender.Magnifying() && !sender.Active());
+  writable = true;
+  CHECK(sender.Magnify(TouchPhase::down, 0, 440));
+  sender.Cancel();  // Window lost focus.
+  CHECK(!sender.Magnify(TouchPhase::up, .1, 450) && sent.back().contacts.empty());
   return 0;
 }
