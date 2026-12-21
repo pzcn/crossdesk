@@ -1,10 +1,10 @@
 #include "mac_touchpad.h"
 
-#import <AppKit/AppKit.h>
-
 #include <algorithm>
+#include <optional>
 
 #include "rd_log.h"
+#include "stream_view_touch.h"
 
 namespace crossdesk {
 namespace {
@@ -19,15 +19,27 @@ struct MacTouchpad::Monitor {
   NSArray* identities = nil;
   NSTouchTypeMask old_types;
   TouchpadSender sender;
+  bool installed = false;
+  bool reported_raw = false;
   bool reported_pinch = false;
 
   Monitor(NSView* target, TouchpadSender::Send send)
       : view(target), old_types(target.allowedTouchTypes), sender(std::move(send)) {
-    // winit owns this view. Observe indirect touches without replacing its
-    // responder or interfering with the ordinary click and pointer paths.
+    // Read the view's touch callbacks, including those delivered alongside
+    // recognized gestures. A magnify event alone has no reliable contact set.
+    installed = SetStreamTouchHandler(target, ^(NSEvent* event, bool cancelled) {
+      if (this->sender.Magnifying()) return;
+      if (cancelled || !this->Accepts(event)) {
+        if (this->sender.Active()) this->Cancel();
+        return;
+      }
+      this->Samples(event);
+    });
     target.allowedTouchTypes = old_types | NSTouchTypeMaskIndirect;
-    token = [NSEvent addLocalMonitorForEventsMatchingMask:
-        NSEventMaskGesture | NSEventMaskMagnify | NSEventMaskScrollWheel
+    NSEventMask mask = NSEventMaskMagnify | NSEventMaskScrollWheel;
+    // Retain the local monitor for views that can't be subclassed.
+    if (!installed) mask |= NSEventMaskGesture;
+    token = [NSEvent addLocalMonitorForEventsMatchingMask:mask
         handler:^NSEvent*(NSEvent* event) {
           return this->Handle(event);
         }];
@@ -36,6 +48,7 @@ struct MacTouchpad::Monitor {
   ~Monitor() {
     if (token) [NSEvent removeMonitor:token];
     NSView* target = view;
+    if (installed) SetStreamTouchHandler(target, nil);
     if (target && !(old_types & NSTouchTypeMaskIndirect))
       target.allowedTouchTypes = target.allowedTouchTypes & ~NSTouchTypeMaskIndirect;
     Cancel();
@@ -46,14 +59,32 @@ struct MacTouchpad::Monitor {
     sender.Cancel();
   }
 
-  NSEvent* Handle(NSEvent* event) {
+  bool Accepts(NSEvent* event) const {
     NSWindow* window = view.window;
-    if (!window || !window.isKeyWindow || !NSApp.isActive ||
-        (event.window && event.window != window)) return event;
+    return window && window.isKeyWindow && NSApp.isActive &&
+           (!event.window || event.window == window);
+  }
+
+  void CheckFallback() {
+    if (!sender.Active()) identities = nil;
+    if (!sender.Magnifying()) return;
+    identities = nil;
+    if (!reported_pinch) {
+      LOG_INFO("Using macOS magnification fallback for the precision touchpad");
+      reported_pinch = true;
+    }
+  }
+
+  NSEvent* Handle(NSEvent* event) {
+    if (!Accepts(event)) return event;
     if (event.type == NSEventTypeScrollWheel) {
       const bool fresh = event.phase & (NSEventPhaseBegan | NSEventPhaseMayBegin);
+      std::optional<uint32_t> movement;
+      if (event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0)
+        movement = Milliseconds(event.timestamp);
       if (sender.ConsumeScroll(event.hasPreciseScrollingDeltas, event.phase != NSEventPhaseNone,
-                               fresh, event.momentumPhase != NSEventPhaseNone)) return nil;
+                               fresh, event.momentumPhase != NSEventPhaseNone, movement)) return nil;
+      if (!sender.Active()) identities = nil;
       return event;
     }
     if (event.type == NSEventTypeMagnify) {
@@ -66,12 +97,9 @@ struct MacTouchpad::Monitor {
       else return event;
       if (!sender.Magnify(step, event.magnification, Milliseconds(event.timestamp)))
         return event;
-      identities = nil;
-      if (!reported_pinch && step == TouchPhase::move) {
-        LOG_INFO("Forwarded macOS magnification as a precision touchpad gesture");
-        reported_pinch = true;
-      }
-      return nil;
+      CheckFallback();
+      // Let AppKit dispatch any associated raw callbacks to our view.
+      return sender.Magnifying() ? nil : event;
     }
     // Raw touch endings can precede the last magnify delta.
     if (!sender.Magnifying()) Samples(event);
@@ -79,11 +107,14 @@ struct MacTouchpad::Monitor {
   }
 
   void Samples(NSEvent* event) {
-    // allTouches includes stationary and ending fingers. NSSet enumeration
-    // order changes between samples, so preserve slots by NSTouch.identity.
+    // The view filter includes stationary fingers but excludes other views.
+    // NSSet order changes between samples. Keep slots by NSTouch.identity.
     NSMutableArray<NSTouch*>* touches = [NSMutableArray array];
     bool began = false;
-    for (NSTouch* touch in event.allTouches) {
+    NSSet<NSTouch*>* snapshot = installed
+        ? [event touchesMatchingPhase:NSTouchPhaseTouching inView:view]
+        : event.allTouches;
+    for (NSTouch* touch in snapshot) {
       if (touch.type != NSTouchTypeIndirect) continue;
       if (touch.phase == NSTouchPhaseCancelled) {
         Cancel();
@@ -99,7 +130,7 @@ struct MacTouchpad::Monitor {
     }
     const uint32_t ms = Milliseconds(event.timestamp);
     if (touches.count < 2 || touches.count > kMaxTouchpadContacts) {
-      sender.End(ms);
+      if (sender.Active()) sender.End(ms);
       identities = nil;
       return;
     }
@@ -127,8 +158,13 @@ struct MacTouchpad::Monitor {
                       static_cast<float>(std::clamp(p.x, 0.0, 1.0)),
                       static_cast<float>(std::clamp(1.0 - p.y, 0.0, 1.0))};
     }
+    const bool continuing = sender.Active();
     sender.Sample(std::move(points), ms);
     if (!sender.Active()) identities = nil;
+    else if (continuing && !reported_raw) {
+      LOG_INFO("Forwarding macOS trackpad contacts to the precision touchpad");
+      reported_raw = true;
+    }
   }
 };
 
@@ -139,6 +175,7 @@ MacTouchpad::~MacTouchpad() = default;
 void MacTouchpad::Cancel() { monitor_->Cancel(); }
 void MacTouchpad::Refresh() {
   monitor_->sender.Refresh(Milliseconds(NSProcessInfo.processInfo.systemUptime));
+  monitor_->CheckFallback();
 }
 
 }  // namespace crossdesk

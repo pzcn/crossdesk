@@ -63,10 +63,9 @@ RemoteInputDispatcher::Result RemoteInputDispatcher::Push(
       return Result::coalesced;
     }
   }
-  // Replace only a matching set of moves. A finger entering or leaving the
-  // surface must be delivered in order even if the native injector is busy.
-  if (!completion && (action.type == ControlType::touch_frame ||
-                      action.type == ControlType::touchpad_frame) && !action.contacts.empty() &&
+  // Only coalesce touchscreen moves. Precision touchpad recognition uses the
+  // path and sample intervals of both fingers, including intermediate moves.
+  if (!completion && action.type == ControlType::touch_frame && !action.contacts.empty() &&
       !pending_.empty()) {
     auto& tail = pending_.back();
     if (tail.IsInput() && !tail.completion && tail.id == id &&

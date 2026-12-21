@@ -1,5 +1,6 @@
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <iostream>
 #include <limits>
 
@@ -140,25 +141,108 @@ int main() {
   bad.contacts.front().pen = PenSample{};
   CHECK(bad.to_json().empty());
 
-  // Magnify-only delivery: the Windows session sees a stable two-contact
-  // gesture even if AppKit never supplied a raw touch-began event.
-  sent.clear();
-  CHECK(!sender.Magnify(TouchPhase::move, .1, 190));
-  CHECK(sender.Magnify(TouchPhase::down, .05, 200));
-  CHECK(sender.Magnifying() && sent.size() == 2);
-  CHECK(sent[0].contacts[0].phase == TouchPhase::down);
   const auto span = [](const RemoteAction& frame) {
     return frame.contacts[1].x - frame.contacts[0].x;
   };
   const auto close = [](double a, double b) { return std::abs(a - b) < 1e-5; };
-  CHECK(close(span(sent[1]), span(sent[0]) * 1.05));
+
+  // Raw movement wins, including asymmetric pinch + pan. A recognized
+  // gesture can end before the fingers lift, with raw motion still to come.
+  sent.clear();
+  sender.Sample(fingers, 200);
+  CHECK(sender.Magnify(TouchPhase::down, .2, 201));
+  for (int i = 1; i <= 10; ++i) {
+    fingers[0].x -= .01f;
+    fingers[1].y += .02f;
+    const uint32_t ms = 200 + 10 * i;
+    CHECK(sender.Magnify(TouchPhase::move, .15, ms));
+    sender.Sample(fingers, ms);
+    CHECK(!sender.Magnifying() && sent.size() == static_cast<size_t>(i + 1));
+    CHECK(sent.back().contacts[0].x == fingers[0].x &&
+          sent.back().contacts[1].y == fingers[1].y && sent.back().touchpad_ms == ms);
+    CHECK(sender.ConsumeScroll(true, true, false, false, ms));
+  }
+  CHECK(sender.Magnify(TouchPhase::up, .3, 301));
+  CHECK(sender.Active() && sent.size() == 11);
+  sender.Sample(fingers, 310);
+  sender.End(320);
+  CHECK(sent.size() == 13 && sent.back().contacts[0].phase == TouchPhase::up);
+
+  // Block the worker on down. All buffered touchpad moves must still reach
+  // the injector in order, with the original sample intervals and geometry.
+  {
+    Device host;
+    NativeTouchpadSession receiver;
+    std::promise<void> resume;
+    auto gate = resume.get_future().share();
+    RemoteInputDispatcher queued(
+        [&](const auto& id, const auto& frame) {
+          gate.wait();
+          return receiver.Apply(host, id, frame);
+        },
+        [&](const auto& id) { receiver.Cancel(&host, id); return InputOutcome::applied; });
+    queued.Connect("mac");
+    bool accepted = true;
+    for (const auto& frame : sent)
+      if (queued.Push("mac", frame) != RemoteInputDispatcher::Result::queued) accepted = false;
+    resume.set_value();
+    queued.WaitIdle();
+    CHECK(accepted && host.samples.size() == sent.size());
+    for (size_t i = 0; i < sent.size(); ++i) {
+      CHECK(host.elapsed[i] == (i ? 10u : 1u));
+      CHECK(host.samples[i][0].x == sent[i].contacts[0].x);
+      CHECK(host.samples[i][1].y == sent[i].contacts[1].y);
+    }
+  }
+
+  // AppKit can deliver magnification first, even across a clock wrap.
+  sent.clear();
+  CHECK(sender.Magnify(TouchPhase::down, .15, UINT32_MAX - 8));
+  sender.Refresh(0);
+  CHECK(sent.empty());
+  sender.Sample(fingers, 1);
+  fingers[1].x += .04f;
+  sender.Sample(fingers, 6);
+  CHECK(sender.Magnify(TouchPhase::move, .25, 7));
+  CHECK(sender.Magnify(TouchPhase::cancel, 0, 9));
+  CHECK(sender.Active() && !sender.Magnifying() && sent.size() == 2);
+  sender.End(10);
+  CHECK(sent.size() == 3 && sent[2].contacts[1].x == fingers[1].x);
+
+  // Preserve all contacts in larger gestures. Magnify cannot replace them.
+  for (int count = 3; count <= kMaxTouchpadContacts; ++count) {
+    auto group = fingers;
+    for (int i = 2; i < count; ++i) group.push_back({i, TouchPhase::down, i * .1f, .1f});
+    sent.clear();
+    sender.Sample(group, 11);
+    CHECK(!sender.Magnify(TouchPhase::down, .1, 12));
+    group.back().y = .9f;
+    sender.Sample(group, 13);
+    sender.End(14);
+    CHECK(sent.size() == 3 && sent[1].contacts.size() == group.size());
+    CHECK(sent[1].contacts.back().y == .9f);
+    for (const auto& frame : sent) CHECK(session.Apply(device, "mac", frame) == InputOutcome::applied);
+  }
+
+  // Magnify-only delivery: give a late raw pair a chance, then replay
+  // the accumulated deltas exactly once around a stable midpoint.
+  sent.clear();
+  CHECK(!sender.Magnify(TouchPhase::move, .1, 190));
+  CHECK(sender.Magnify(TouchPhase::down, .05, 200));
   CHECK(sender.Magnify(TouchPhase::move, .25, 210));
-  CHECK(close(span(sent.back()), span(sent[0]) * 1.30));
-  sender.Refresh(310);
+  sender.Refresh(247);
+  CHECK(sent.empty());
+  sender.Refresh(248);
+  CHECK(sender.Magnifying() && sent.size() == 2);
+  CHECK(sent[0].contacts[0].phase == TouchPhase::down);
+  CHECK(close(span(sent[1]), span(sent[0]) * 1.30));
+  sender.Sample(fingers, 255);
+  CHECK(sent.size() == 2);
+  sender.Refresh(348);
   CHECK(sender.Magnifying() && close(span(sent.back()), span(sent[0]) * 1.30));
-  CHECK(sender.Magnify(TouchPhase::move, -.5, 320));
+  CHECK(sender.Magnify(TouchPhase::move, -.5, 350));
   CHECK(close(span(sent.back()), span(sent[0]) * .80));
-  CHECK(sender.Magnify(TouchPhase::up, -.1, 330));
+  CHECK(sender.Magnify(TouchPhase::up, -.1, 360));
   CHECK(!sender.Active() && !sender.Magnifying());
   CHECK(sent.back().contacts[0].phase == TouchPhase::up);
   CHECK(close(span(sent.back()), span(sent[0]) * .70));
@@ -170,39 +254,83 @@ int main() {
     CHECK(close(pair[0].x + pair[1].x, 1) && pair[0].y == .5f && pair[1].y == .5f);
   }
 
-  // Interleaved raw and recognized events must not create a second down,
-  // double the zoom, or move the midpoint when a finger hits the edge.
+  // An initial pair without motion must not block the old pinch fallback.
   sent.clear();
-  sender.Sample({{0, TouchPhase::down, .125f, .25f},
-                 {1, TouchPhase::down, .625f, .75f}}, 340);
-  CHECK(sender.Magnify(TouchPhase::down, 0, 341));
-  sender.Sample(fingers, 342);
-  CHECK(sent.size() == 1);
-  CHECK(sender.Magnify(TouchPhase::move, 10, 350));
-  CHECK(sent.size() == 2 && sent.back().contacts[0].phase == TouchPhase::move);
+  auto pair = fingers;
+  pair[0].x = .125f;
+  pair[0].y = .25f;
+  pair[1].x = .625f;
+  pair[1].y = .75f;
+  sender.Sample(pair, 400);
+  CHECK(sender.Magnify(TouchPhase::down, 0, 401));
+  sender.Sample(pair, 430);  // Stationary touches don't count as motion.
+  CHECK(sender.Magnify(TouchPhase::move, 10, 450));
+  CHECK(sender.Magnifying() && sent.size() == 3 && sent.back().contacts[0].phase == TouchPhase::move);
   CHECK(close(sent.back().contacts[0].x, 0) && close(sent.back().contacts[1].x, .75));
   CHECK(close(sent.back().contacts[0].y + sent.back().contacts[1].y, 1));
-  CHECK(sender.Magnify(TouchPhase::move, -10, 360));
+  CHECK(sender.Magnify(TouchPhase::move, -10, 460));
   CHECK(span(sent.back()) > 0 && span(sent.back()) < span(sent.front()));
-  CHECK(sender.Magnify(TouchPhase::cancel, 0, 370));
+  CHECK(sender.Magnify(TouchPhase::cancel, 0, 470));
   CHECK(!sender.Active() && !sender.Magnifying() && sent.back().contacts.empty());
-  CHECK(!sender.Magnify(TouchPhase::move, .2, 380));
+  CHECK(!sender.Magnify(TouchPhase::move, .2, 480));
   CHECK(!sender.ConsumeScroll(true, true, false, false));
-  sender.Sample(fingers, 390);
-  CHECK(sent.back().contacts.front().phase == TouchPhase::down);
-  sender.End(400);
 
+  // A quick lift can precede the last recognized event. No extra pair.
+  sent.clear();
+  sender.Sample(fingers, 500);
+  CHECK(sender.Magnify(TouchPhase::down, .1, 501));
+  sender.End(520);
+  CHECK(!sender.Magnify(TouchPhase::up, .1, 521));
+  CHECK(sent.size() == 3 && close(span(sent[1]), span(sent[0]) * 1.1));
+  CHECK(!sender.Active());
+  CHECK(sender.Magnify(TouchPhase::down, 0, 530));
+  CHECK(sender.Magnify(TouchPhase::up, -.1, 540));
+  CHECK(sent.size() == 6 && close(span(sent[4]), span(sent[3]) * .9));
+
+  // A stalled raw stream releases the wheel path. Keepalives are not motion.
+  sender.Sample(fingers, 600);
+  CHECK(sender.ConsumeScroll(true, true, true, false, 601));
+  sender.Refresh(700);
+  CHECK(!sender.ConsumeScroll(true, true, false, false, 701));
+  CHECK(!sender.Active() && sent.back().contacts.empty());
+  CHECK(!sender.ConsumeScroll(true, false, false, true));
+
+  // Pausing a healthy pinch does not hand it to the fallback. If the raw
+  // stream then stops, resume from its last pair with only uncovered deltas.
+  sent.clear();
+  sender.Sample(fingers, 100);
+  CHECK(sender.Magnify(TouchPhase::down, .1, 101));
+  fingers[0].x -= .01f;
+  sender.Sample(fingers, 102);
+  CHECK(sender.Magnify(TouchPhase::move, .12, 103));
+  sender.Refresh(400);
+  CHECK(sender.Magnify(TouchPhase::move, .2, 600));
+  CHECK(!sender.Magnifying());
+  fingers[0].x -= .01f;
+  sender.Sample(fingers, 601);
+  const auto last_raw_span = span(sent.back());
+  CHECK(sender.Magnify(TouchPhase::move, .1, 610));
+  CHECK(sender.Magnify(TouchPhase::move, .1, 635));
+  CHECK(sender.Magnify(TouchPhase::move, .1, 650));
+  CHECK(sender.Magnifying() && close(span(sent.back()), 1.3 * last_raw_span));
+  CHECK(sender.Magnify(TouchPhase::up, 0, 660));
+  CHECK(sent.size() == 6 && !sender.Active());
+
+  CHECK(sender.Magnify(TouchPhase::down, .1, 710));
   writable = false;
-  CHECK(!sender.Magnify(TouchPhase::down, .1, 410));
+  CHECK(!sender.Magnify(TouchPhase::move, .1, 760));
   CHECK(!sender.Magnifying() && !sender.ConsumeScroll(true, true, true, false));
   writable = true;
-  CHECK(sender.Magnify(TouchPhase::down, 0, 420));
+  CHECK(sender.Magnify(TouchPhase::down, .1, 800));
+  sender.Refresh(850);
   writable = false;
-  CHECK(!sender.Magnify(TouchPhase::move, .1, 430));
+  CHECK(!sender.Magnify(TouchPhase::move, .1, 860));
   CHECK(!sender.Magnifying() && !sender.Active());
   writable = true;
-  CHECK(sender.Magnify(TouchPhase::down, 0, 440));
-  sender.Cancel();  // Window lost focus.
-  CHECK(!sender.Magnify(TouchPhase::up, .1, 450) && sent.back().contacts.empty());
+  CHECK(sender.Magnify(TouchPhase::down, .1, 900));
+  sender.Cancel();  // Window lost focus during the grace period.
+  const auto before = sent.size();
+  sender.Refresh(1000);
+  CHECK(!sender.Magnify(TouchPhase::up, .1, 1010) && sent.size() == before);
   return 0;
 }

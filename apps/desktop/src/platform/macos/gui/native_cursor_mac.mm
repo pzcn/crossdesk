@@ -1,6 +1,7 @@
 #include "platform/native_cursor.h"
 
 #include "captured_cursor_image.h"
+#include "stream_view_touch.h"
 
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
@@ -50,6 +51,7 @@ NSCursor* TransparentCursor() {
   std::list<std::pair<NativeCursorKey, NSCursor*>> bitmaps;
 }
 @property(nonatomic, weak) NSView* view;
+@property(nonatomic, copy) crossdesk::StreamTouchHandler touchHandler;
 @property(nonatomic, strong) NSCursor* cursor;
 @property(nonatomic) NativeCursorBounds bounds;
 - (BOOL)isEligible;
@@ -141,6 +143,14 @@ void MouseMovedOrEntered(NSView* view, SEL selector, NSEvent* event) {
   if (state.isEligible && state.containsMouse) [state.cursor set];
 }
 
+void TouchEvent(NSView* view, SEL selector, NSEvent* event) {
+  auto* state = State(view);
+  const auto original = class_getMethodImplementation(state->originalClass, selector);
+  auto handler = state.touchHandler;
+  if (handler) handler(event, selector == @selector(touchesCancelledWithEvent:));
+  reinterpret_cast<void (*)(id, SEL, NSEvent*)>(original)(view, selector, event);
+}
+
 CrossDeskNativeStreamCursor* Install(NSView* view) {
   const Class original = object_getClass(view);
   if (original != view.class) return nil;  // A KVO view reports its original class.
@@ -157,6 +167,11 @@ CrossDeskNativeStreamCursor* Install(NSView* view) {
       class_addMethod(subclass, selector, reinterpret_cast<IMP>(MouseMovedOrEntered),
                       method_getTypeEncoding(class_getInstanceMethod(original, selector)));
     }
+    for (SEL selector : {@selector(touchesBeganWithEvent:), @selector(touchesMovedWithEvent:),
+                         @selector(touchesEndedWithEvent:), @selector(touchesCancelledWithEvent:)}) {
+      class_addMethod(subclass, selector, reinterpret_cast<IMP>(TouchEvent),
+                      method_getTypeEncoding(class_getInstanceMethod(original, selector)));
+    }
     objc_registerClassPair(subclass);
   }
 
@@ -167,6 +182,16 @@ CrossDeskNativeStreamCursor* Install(NSView* view) {
   objc_setAssociatedObject(view, &cursor_state_key, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   object_setClass(view, subclass);
   return state;
+}
+
+void DetachIfUnused(NSView* view, CrossDeskNativeStreamCursor* state) {
+  if (state->observingFocus || state.touchHandler) return;
+  // A KVO subclass may still inherit our methods. Keep their forwarding
+  // state until the view can be detached without removing that subclass.
+  if (object_getClass(view) == state->cursorClass) {
+    object_setClass(view, state->originalClass);
+    objc_setAssociatedObject(view, &cursor_state_key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
 }
 
 NSCursor* GetBitmapCursor(CrossDeskNativeStreamCursor* state, const crossdesk::NativeCursorSpec& spec) {
@@ -206,6 +231,16 @@ void SetCursorState(CrossDeskNativeStreamCursor* state, NSCursor* cursor, Native
 
 namespace crossdesk {
 
+bool SetStreamTouchHandler(NSView* view, StreamTouchHandler handler) {
+  if (!view) return false;
+  auto* state = State(view);
+  if (!state && handler) state = Install(view);
+  if (!state) return false;
+  state.touchHandler = handler;
+  if (!handler) DetachIfUnused(view, state);
+  return true;
+}
+
 NativeCursorMode ApplyNativeStreamCursor(void* opaque, const NativeCursorSpec& spec) {
   NSView* view = (__bridge NSView*)opaque;
   if (!view.window) return NativeCursorMode::System;
@@ -230,12 +265,7 @@ void ClearNativeStreamCursor(void* opaque) {
   SetCursorState(state, nil, {});
   [state stopObservingFocus];
   state->bitmaps.clear();
-  // A KVO subclass may still inherit our methods. Keep their forwarding
-  // state until the view can be detached without removing that subclass.
-  if (object_getClass(view) == state->cursorClass) {
-    object_setClass(view, state->originalClass);
-    objc_setAssociatedObject(view, &cursor_state_key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  }
+  DetachIfUnused(view, state);
   [view.window invalidateCursorRectsForView:view];
 }
 
