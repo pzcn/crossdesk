@@ -144,10 +144,15 @@ jobs:
 
     container:
       image: ${{ matrix.image }}
-      # Authenticate the pull before the job starts on shared runners.
-      credentials:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # Pull the public image anonymously on forks without both Docker Hub secrets.
+      # The runner rejects empty strings for username or password.
+      credentials: >-
+        ${{ fromJSON(
+          secrets.DOCKERHUB_USERNAME && secrets.DOCKERHUB_TOKEN &&
+          format('{{"username": {0}, "password": {1} }}',
+                 toJSON(secrets.DOCKERHUB_USERNAME), toJSON(secrets.DOCKERHUB_TOKEN)) ||
+          '{}'
+        ) }}
       options: --user root
 
     steps:
