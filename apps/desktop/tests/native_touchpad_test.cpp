@@ -433,5 +433,52 @@ int main() {
     CHECK(sample.size() == 2 && sample[0].id != sample[1].id);
     for (const auto& p : sample) CHECK(p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1);
   }
+
+  // A raw pair can disappear after just a little zoom while AppKit keeps
+  // reporting the rest. Retain the same two contacts across the handoff.
+  sent.clear();
+  auto slight = start;
+  slight[1].x += .006f;
+  sender.Sample(start, 1500);
+  CHECK(sender.Magnify(TouchPhase::down, 0, 1501));
+  sender.Sample(slight, 1510);
+  CHECK(sender.Magnify(TouchPhase::move, .03, 1511));
+  sender.EndSamples(1512);
+  CHECK(sender.RawEnded() && sent.size() == 2);
+  CHECK(sender.Magnify(TouchPhase::move, .2, 1520));
+  CHECK(sender.Magnify(TouchPhase::move, .25, 1530));
+  CHECK(sender.Magnify(TouchPhase::up, 0, 1540));
+  CHECK(!sender.Active() && !sender.RawEnded() && sent.size() == 5);
+  CHECK(sent[2].contacts.front().phase == TouchPhase::move);
+  CHECK(close(span(sent[3]), span(sent[1]) * 1.45));
+  CHECK(sent[4].contacts.front().phase == TouchPhase::up);
+
+  // A normal lift with no trailing changes doesn't add a zoom or a new pair.
+  sent.clear();
+  sender.Sample(start, 1600);
+  CHECK(sender.Magnify(TouchPhase::down, 0, 1601));
+  sender.Sample(spread, 1610);
+  sender.EndSamples(1620);
+  CHECK(sender.Magnify(TouchPhase::up, .15, 1621));
+  CHECK(sent.size() == 3 && close(span(sent.back()), span(sent[1])));
+  sender.Sample(start, UINT32_MAX - 12);
+  CHECK(sender.Magnify(TouchPhase::down, 0, UINT32_MAX - 10));
+  sender.EndSamples(UINT32_MAX - 5);
+  sender.Refresh(174);
+  CHECK(!sender.Active() && !sender.RawEnded() && !sender.Magnifying());
+  CHECK(!sender.Magnify(TouchPhase::move, .2, 175));
+
+  target = TouchscreenPinch::Target{1, .5f, .5f};
+  mac.Sample(start, 1700);
+  CHECK(mac.Magnify(TouchPhase::down, 0, 1701));
+  mac.Sample(spread, 1710);
+  CHECK(pinch.OnScreen());
+  const auto initial = TouchpadSpan(windows.screen.back());
+  mac.EndSamples(1711);
+  CHECK(mac.Magnify(TouchPhase::move, .25, 1720));
+  CHECK(close(TouchpadSpan(windows.screen.back()), initial * 1.25));
+  CHECK(mac.Magnify(TouchPhase::cancel, 0, 1730));
+  CHECK(!mac.Active() && !pinch.OnScreen() && !mac.RawEnded());
+  CHECK(windows.screen.back()[0].phase == TouchPhase::cancel);
   return 0;
 }

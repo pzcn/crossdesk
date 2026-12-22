@@ -45,7 +45,7 @@ struct MacTouchpad::Monitor {
         if (!this->sender.Active()) return;
         // AppKit can take the pair away just as it starts a magnify.
         // Let the next native delta start the fallback in this window.
-        if (this->sender.AwaitingPinchMotion()) this->magnify_sequence = false;
+        this->magnify_sequence = false;
         this->Cancel();
         return;
       }
@@ -164,10 +164,19 @@ struct MacTouchpad::Monitor {
       [touches addObject:touch];
     }
     const uint32_t ms = Milliseconds(event.timestamp);
-    if (touches.count < 2 || touches.count > kMaxTouchpadContacts) {
-      if (sender.Active()) sender.End(ms);
+    if (touches.count < 2) {
+      sender.EndSamples(ms);
       identities = nil;
       return;
+    }
+    if (touches.count > kMaxTouchpadContacts) {
+      Cancel();
+      return;
+    }
+    if (sender.RawEnded()) {
+      if (!began) return;
+      sender.End(ms);
+      identities = nil;
     }
     bool changed = identities.count != touches.count;
     for (NSTouch* touch in touches)

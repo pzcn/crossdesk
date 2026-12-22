@@ -21,12 +21,12 @@ class TouchpadSender {
 
   bool Active() const { return !points_.empty(); }
   bool Magnifying() const { return pinch_.has_value(); }
-  bool AwaitingPinchMotion() const { return pending_ && !pending_->span_changed; }
+  bool RawEnded() const { return raw_end_ms_.has_value(); }
 
   void Sample(std::vector<TouchContact> points, uint32_t ms) {
     // Once fallback has moved the pair, switching coordinates mid-pinch
     // would inject a jump. Until then the real fingers always win.
-    if (Magnifying()) return;
+    if (Magnifying() || RawEnded()) return;
     const bool moved = Active() && !std::equal(
         points.begin(), points.end(), points_.begin(), points_.end(),
         [](const auto& a, const auto& b) { return a.x == b.x && a.y == b.y; });
@@ -49,6 +49,15 @@ class TouchpadSender {
     }
   }
 
+  // The last touch snapshot and the end of a recognized pinch need not
+  // coincide. A resting thumb can leave the snapshot halfway through a
+  // pinch. Retain the pair until AppKit ends or continues the gesture.
+  void EndSamples(uint32_t ms) {
+    if (!Active() || Magnifying() || RawEnded()) return;
+    if (pending_) raw_end_ms_ = ms;
+    else End(ms);
+  }
+
   // AppKit can report a magnification before, after, or instead of the
   // corresponding touch callbacks. Only the fallback waits for raw motion.
   bool Magnify(TouchPhase phase, double delta, uint32_t ms) {
@@ -59,8 +68,18 @@ class TouchpadSender {
     if (!pending_ && !Magnifying()) return false;
     if (phase == TouchPhase::cancel || !std::isfinite(delta)) {
       pending_.reset();
-      if (Magnifying()) Cancel();
+      if (Magnifying() || RawEnded()) Cancel();
       return true;
+    }
+    if (RawEnded() && phase == TouchPhase::move) {
+      raw_end_ms_ = ms;
+      if (pending_ && delta != 0) {
+        // Continue at the existing span, never replaying a delta that the
+        // last raw motion already covered or creating a second down.
+        if (!pending_->span_changed) delta += pending_->delta;
+        pending_.reset();
+        pinch_.emplace(points_[0], points_[1]);
+      }
     }
     if (pending_) {
       // After a pause the next magnify can arrive just before its raw
@@ -76,16 +95,25 @@ class TouchpadSender {
       Submit(pinch_->Move(delta), ms);
       if (!Active()) return false;
     }
-    if (phase == TouchPhase::up && Magnifying()) End(ms);
+    if (phase == TouchPhase::up && (Magnifying() || RawEnded())) End(ms);
     return true;
   }
 
   void Refresh(uint32_t ms) {
-    if (pending_ && !pending_->raw_motion) ResolvePinch(ms, false);
+    if (raw_end_ms_) {
+      const uint32_t elapsed = ms - *raw_end_ms_;
+      if (elapsed >= 180 && elapsed < 0x80000000u) {
+        End(ms);
+        return;
+      }
+    } else if (pending_ && !pending_->raw_motion) {
+      ResolvePinch(ms, false);
+    }
     if (Active() && ms - last_ms_ >= 100) Submit(points_, ms);
   }
 
   void End(uint32_t ms) {
+    raw_end_ms_.reset();
     // A short pinch can finish before the fallback deadline. Only flush
     // unmatched magnification when no raw movement covered the gesture.
     if (pending_ && Active() && !ResolvePinch(ms, true)) return;
@@ -100,6 +128,7 @@ class TouchpadSender {
   }
 
   void Cancel() {
+    raw_end_ms_.reset();
     pending_.reset();
     pinch_.reset();
     scroll_since_.reset();
@@ -201,6 +230,7 @@ class TouchpadSender {
   }
   Send send_;
   std::optional<PendingPinch> pending_;
+  std::optional<uint32_t> raw_end_ms_;
   std::optional<uint32_t> scroll_since_;
   std::optional<Pinch> pinch_;
   std::vector<TouchContact> points_;
