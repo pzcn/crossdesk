@@ -276,6 +276,8 @@ On a Mac, click the sliders icon just left of the signal bars in the main sessio
 
 Point at the remote desktop and use two fingers to scroll or pinch. CrossDesk forwards the positions of two to five fingers as macOS reports them, frame by frame. Windows and the remote app interpret the gesture. If contact motion is unavailable, CrossDesk uses macOS magnification to simulate a two-finger pinch and falls back to wheel input for scrolling. macOS reserves some multi-finger gestures. Single-finger movement, clicks and mouse input work as before. Wheel settings still apply when this option is off, in game mode, on unsupported hosts, in detached display windows and in DeskHub.
 
+If scrolling works but a webpage ignores pinches, enable **Touchscreen pinch** below **Native touchpad**. Point at the middle of the page and spread two fingers to zoom in or pinch to zoom out. This option appears when the Windows host supports multitouch and Native touchpad is on. It is off by default and saved per host. CrossDesk sends pinches as two screen contacts near the pointer and keeps two-finger scrolling on the touchpad. The remote app must support touchscreen zoom.
+
 On Windows controllers, **Video settings → Forward system shortcuts (global hook)** is on by default. Turn it off to keep system shortcuts such as `Alt+Tab` and `Win+D` on the local PC. The session window still forwards ordinary keys. This setting applies to all sessions and persists across restarts.
 
 **Key mapping**

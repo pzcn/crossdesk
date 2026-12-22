@@ -835,6 +835,7 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"物理位置", {"物理位置", "Physical positions", "По расположению", "實體位置", "キーの位置", "물리적 위치", "Tastenpositionen", "Position physique", "Posición física", "Posição física", "Fiziksel konum", "מיקום פיזי", "Vị trí phím"}},
   {"自定义", {"自定义", "Custom", "Пользовательский", "自定義", "カスタム", "커스텀", "Benutzerdefiniert", "Personnalisé", "Personalizado", "Personalizado", "Özel", "מותאם אישית", "Tùy chỉnh"}},
   {"原生触控板", {"原生触控板", "Native touchpad", "Системные жесты тачпада", "原生觸控板", "ネイティブトラックパッド", "기본 터치패드 제스처", "Native Touchpad-Gesten", "Gestes natifs du pavé tactile", "Gestos nativos del panel táctil", "Gestos nativos do touchpad", "Yerel dokunmatik yüzey", "מחוות משטח מגע מובנות", "Cử chỉ bàn di chuột gốc"}},
+  {"触屏捏合缩放", {"触屏捏合缩放", "Touchscreen pinch", "Щипок на экране", "觸控螢幕捏合縮放", "タッチ画面でピンチ", "터치스크린 핀치 확대/축소", "Touchscreen-Zoom", "Pincement sur écran", "Pellizco en pantalla", "Pinça na tela", "Dokunmatik yakınlaştırma", "צביטה במסך מגע", "Thu phóng trên màn hình cảm ứng"}},
 };
 
 struct NamedTranslation { const char* name; const char* literal; };
@@ -1248,6 +1249,7 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"server_recovery", "请先在原服务器完成密码修改。"},
   {"invert_wheel", "翻转滚轮方向"},
   {"native_touchpad", "原生触控板"},
+  {"touchscreen_pinch", "触屏捏合缩放"},
 };
 inline constexpr const char* kSlintLiterals[] = {
   "此端口已被占用，",
@@ -1545,6 +1547,7 @@ inline constexpr const char* kSlintLiterals[] = {
   "翻转滚轮方向",
   "此账号未设置密码",
   "原生触控板",
+  "触屏捏合缩放",
 };
 }  // namespace detail
 
@@ -1957,7 +1960,8 @@ inline constexpr const char* kSlintLiterals[] = {
   X(server_tls) \
   X(server_recovery) \
   X(invert_wheel) \
-  X(native_touchpad)
+  X(native_touchpad) \
+  X(touchscreen_pinch)
 
 }  // namespace localization
 }  // namespace crossdesk

@@ -22,6 +22,7 @@ struct ToolbarPreferences {
   bool fullscreen = false;
   bool lock_remote = false;
   bool native_touchpad = true;
+  bool touchscreen_pinch = false;
 };
 
 class RemoteDisplaySettingsStore {

@@ -44,6 +44,7 @@ export global StreamStrings {
     in-out property <string> keyboard: "Keyboard";
     in-out property <string> invert-wheel: "Reverse scroll direction";
     in-out property <string> native-touchpad: "Native touchpad";
+    in-out property <string> touchscreen-pinch: "Touchscreen pinch";
     in-out property <string> global-keyboard-hook: "Forward system shortcuts";
     in-out property <string> remote-resolution: "Resolution";
     in-out property <string> video-settings-unavailable: "The remote device does not support live video settings";
@@ -1234,6 +1235,9 @@ export component StreamWindow inherits Window {
     in property <bool> native-touchpad-available: false;
     in-out property <bool> native-touchpad-enabled: false;
     callback save-native-touchpad(bool);
+    in property <bool> touchscreen-pinch-available: false;
+    in-out property <bool> touchscreen-pinch-enabled: false;
+    callback save-touchscreen-pinch(bool);
     callback save-input-sensitivity(int, int);
     in property <bool> global-keyboard-hook-visible: false;
     in-out property <bool> global-keyboard-hook: true;
@@ -1421,6 +1425,7 @@ export component StreamWindow inherits Window {
         + (root.remote-resolution-visible ? 6 : 5) * (StreamSettingsStyle.labeled-row-height + StreamSettingsStyle.row-spacing)
         + (root.global-keyboard-hook-visible ? 2 : 1) * (28px + StreamSettingsStyle.row-spacing)
         + (root.native-touchpad-available ? 28px + StreamSettingsStyle.row-spacing : 0px)
+        + (root.touchscreen-pinch-available && root.native-touchpad-enabled ? 28px + StreamSettingsStyle.row-spacing : 0px)
         + (root.video-settings-enabled && root.video-settings-feedback == "" ? 0px : 38px)
         + (root.sensitivity-error == "" ? 0px : 28px)
         + (root.remote-resolution-visible && root.remote-resolution-feedback != "" ? 32px : 0px);
@@ -2933,6 +2938,11 @@ export component StreamWindow inherits Window {
                             label: StreamStrings.native-touchpad;
                             checked <=> root.native-touchpad-enabled;
                             toggled(enabled) => { root.save-native-touchpad(enabled); }
+                        }
+                        if root.touchscreen-pinch-available && root.native-touchpad-enabled: StreamToggleRow {
+                            label: StreamStrings.touchscreen-pinch;
+                            checked <=> root.touchscreen-pinch-enabled;
+                            toggled(enabled) => { root.save-touchscreen-pinch(enabled); }
                         }
                         if root.sensitivity-error != "": Text {
                             text: root.sensitivity-error; color: UiTheme.secondary-text(#59636d); font-size: 11px; wrap: word-wrap;

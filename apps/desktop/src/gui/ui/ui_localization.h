@@ -413,6 +413,7 @@ inline int ApplyStreamWindowStrings(
   mapping.set_notice(Text(localization::Literal("部分快捷键可能只在本机生效，远端不会响应。", language)));
   strings.set_invert_wheel(Text(localization::invert_wheel[language]));
   strings.set_native_touchpad(Text(localization::native_touchpad[language]));
+  strings.set_touchscreen_pinch(Text(localization::touchscreen_pinch[language]));
   strings.set_global_keyboard_hook(Text(localization::Literal("转发系统快捷键（全局键盘钩子）", language)));
   strings.set_video_settings_unavailable(
       Text(localization::video_settings_unavailable[language]));

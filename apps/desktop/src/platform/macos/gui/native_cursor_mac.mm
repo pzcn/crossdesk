@@ -147,7 +147,7 @@ void TouchEvent(NSView* view, SEL selector, NSEvent* event) {
   auto* state = State(view);
   const auto original = class_getMethodImplementation(state->originalClass, selector);
   auto handler = state.touchHandler;
-  if (handler) handler(event, selector == @selector(touchesCancelledWithEvent:));
+  if (handler) handler(event, selector);
   reinterpret_cast<void (*)(id, SEL, NSEvent*)>(original)(view, selector, event);
 }
 
@@ -168,7 +168,8 @@ CrossDeskNativeStreamCursor* Install(NSView* view) {
                       method_getTypeEncoding(class_getInstanceMethod(original, selector)));
     }
     for (SEL selector : {@selector(touchesBeganWithEvent:), @selector(touchesMovedWithEvent:),
-                         @selector(touchesEndedWithEvent:), @selector(touchesCancelledWithEvent:)}) {
+                         @selector(touchesEndedWithEvent:), @selector(touchesCancelledWithEvent:),
+                         @selector(magnifyWithEvent:)}) {
       class_addMethod(subclass, selector, reinterpret_cast<IMP>(TouchEvent),
                       method_getTypeEncoding(class_getInstanceMethod(original, selector)));
     }

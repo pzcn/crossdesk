@@ -4,6 +4,7 @@
 #include <iostream>
 #include <limits>
 
+#include "features/devices/native_touch_session.h"
 #include "features/devices/native_touchpad_session.h"
 #include "features/input/remote_input_dispatcher.h"
 #include "features/input/touchpad_sender.h"
@@ -23,6 +24,11 @@ struct Device final : MouseController {
     return !fail;
   }
   void CancelTouchpad() override { ++cancelled; }
+  bool InjectTouch(const std::vector<TouchContact>& contacts, const DisplayInfo&) override {
+    screen.push_back(contacts);
+    return !fail;
+  }
+  std::vector<std::vector<TouchContact>> screen;
   bool fail = false;
   int cancelled = 0;
   std::vector<std::vector<TouchContact>> samples;
@@ -332,5 +338,100 @@ int main() {
   const auto before = sent.size();
   sender.Refresh(1000);
   CHECK(!sender.Magnify(TouchPhase::up, .1, 1010) && sent.size() == before);
+
+  // A common translation (or jitter) is not evidence that AppKit supplied
+  // the pinch. The old check suppressed magnification on any movement.
+  sent.clear();
+  sender.Sample(pair, 1100);
+  CHECK(sender.Magnify(TouchPhase::down, .1, 1101));
+  for (int i = 1; i <= 6; ++i) {
+    pair[0].x += .0005f;
+    pair[1].x += .0005f;
+    sender.Sample(pair, 1101 + i * 8);
+    CHECK(sender.Magnify(TouchPhase::move, .01, 1101 + i * 8));
+  }
+  CHECK(sender.Magnify(TouchPhase::move, .04, 1150));
+  CHECK(sender.Magnifying() && close(span(sent.back()), 1.2 * span(sent.front())));
+  CHECK(sender.Magnify(TouchPhase::up, 0, 1155));
+
+  // Route through the actual serializer and both existing Windows session
+  // state machines. A switch must cancel the pad before touching the screen.
+  Device windows;
+  NativeTouchSession screen_session;
+  NativeTouchpadSession pad_session;
+  TouchscreenPinch pinch;
+  std::optional<TouchscreenPinch::Target> target;
+  int display = 1;
+  bool fail_move = false;
+  DisplayInfo monitor("test", -1920, 0, 0, 1080);
+  auto deliver = [&](const RemoteAction& frame) {
+    RemoteAction decoded{};
+    if (!decoded.from_json(frame.to_json())) return false;
+    if (decoded.type == ControlType::touchpad_frame)
+      return pad_session.Apply(windows, "mac", decoded) == InputOutcome::applied;
+    if (decoded.type != ControlType::touch_frame || decoded.touch_display != 1) return false;
+    if (decoded.contacts.empty()) return screen_session.Cancel(&windows);
+    if (fail_move && decoded.contacts.front().phase == TouchPhase::move) return false;
+    return screen_session.Apply(windows, "mac", monitor, decoded.contacts) == InputOutcome::applied;
+  };
+  TouchpadSender mac([&](const RemoteAction& frame) {
+    return pinch.Forward(frame, target, display, deliver);
+  });
+  const std::vector<TouchContact> start{{0, TouchPhase::down, .4f, .4f},
+                                        {1, TouchPhase::down, .6f, .4f}};
+  auto spread = start;
+  spread[0].x = .35f;
+  spread[1].x = .65f;
+  mac.Sample(start, 1200);
+  mac.Sample(spread, 1210);
+  mac.End(1220);
+  CHECK(windows.screen.empty() && windows.samples.size() == 3);
+  target = TouchscreenPinch::Target{1, .35f, .62f};
+  auto pan = start;
+  pan[0].x += .04f;
+  pan[1].x += .04f;
+  mac.Sample(start, 1230);
+  mac.Sample(pan, 1240);
+  mac.Sample(spread, 1250);  // Drift after a clear pan must not touch the screen.
+  mac.End(1260);
+  CHECK(windows.screen.empty() && windows.samples.size() == 7);
+  mac.Sample(start, 1270);
+  mac.Sample(spread, 1280);
+  CHECK(pinch.OnScreen() && windows.cancelled == 1 && windows.samples.size() == 8);
+  CHECK(windows.screen.size() == 2 && windows.screen[0][0].phase == TouchPhase::down);
+  const auto& zoom = windows.screen[1];
+  CHECK(zoom.size() == 2 && zoom[0].phase == TouchPhase::move);
+  CHECK(close((zoom[0].x + zoom[1].x) / 2, .35) && close(zoom[0].y, .62));
+  CHECK(close(TouchpadSpan(zoom) / TouchpadSpan(windows.screen[0]), 1.5));
+  mac.End(1290);
+  CHECK(!pinch.OnScreen() && windows.screen.back()[0].phase == TouchPhase::up);
+  CHECK(windows.screen.size() == 3 && windows.samples.size() == 8);
+
+  // Both magnify-only input and raw separation work near a screen edge.
+  target = TouchscreenPinch::Target{1, 0.f, .5f};
+  CHECK(mac.Magnify(TouchPhase::down, -.25, 1300));
+  mac.Refresh(1350);
+  CHECK(pinch.OnScreen() && windows.screen.back()[0].x == 0.f);
+  CHECK(TouchpadSpan(windows.screen.back()) < TouchpadSpan(windows.screen[3]));
+  display = 2;
+  CHECK(!mac.Magnify(TouchPhase::move, .2, 1360));
+  CHECK(windows.screen.back()[0].phase == TouchPhase::cancel && !mac.Active());
+  display = 1;
+  fail_move = true;
+  mac.Sample(start, 1400);
+  mac.Sample(spread, 1410);
+  CHECK(!mac.Active() && !pinch.OnScreen() && !screen_session.OwnedBy("mac"));
+  CHECK(windows.screen.back()[0].phase == TouchPhase::cancel);
+  fail_move = false;
+  target = TouchscreenPinch::Target{1, 1.f, 1.f};
+  mac.Sample(start, 1420);
+  mac.Sample(spread, 1430);
+  CHECK(pinch.OnScreen());
+  mac.Cancel();
+  CHECK(!pinch.OnScreen() && windows.screen.back()[0].phase == TouchPhase::cancel);
+  for (const auto& sample : windows.screen) {
+    CHECK(sample.size() == 2 && sample[0].id != sample[1].id);
+    for (const auto& p : sample) CHECK(p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1);
+  }
   return 0;
 }

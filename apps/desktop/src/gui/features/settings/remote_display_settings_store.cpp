@@ -58,6 +58,7 @@ bool RemoteDisplaySettingsStore::Load(const std::filesystem::path &path) {
         read("fullscreen", saved.fullscreen);
         read("lock_remote", saved.lock_remote);
         read("native_touchpad", saved.native_touchpad);
+        read("touchscreen_pinch", saved.touchscreen_pinch);
       }
     }
     return true;
@@ -154,7 +155,8 @@ bool RemoteDisplaySettingsStore::Save(const Resolutions &resolutions,
       json["toolbar"][id] = {{"privacy_screen", saved.privacy_screen},
                              {"audio", saved.audio}, {"fullscreen", saved.fullscreen},
                              {"lock_remote", saved.lock_remote},
-                             {"native_touchpad", saved.native_touchpad}};
+                             {"native_touchpad", saved.native_touchpad},
+                             {"touchscreen_pinch", saved.touchscreen_pinch}};
     const auto text = json.dump(2);
     if (text.size() > kMaxStoreBytes) return false;
     private_file::EnsureDirectory(path_.parent_path());

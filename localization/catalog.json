@@ -20354,6 +20354,21 @@
       "tr": "Yerel dokunmatik yüzey",
       "he": "מחוות משטח מגע מובנות",
       "vi": "Cử chỉ bàn di chuột gốc"
+    },
+    "触屏捏合缩放": {
+      "zh-Hans": "触屏捏合缩放",
+      "en": "Touchscreen pinch",
+      "ru": "Щипок на экране",
+      "zh-Hant": "觸控螢幕捏合縮放",
+      "ja": "タッチ画面でピンチ",
+      "ko": "터치스크린 핀치 확대/축소",
+      "de": "Touchscreen-Zoom",
+      "fr": "Pincement sur écran",
+      "es": "Pellizco en pantalla",
+      "pt-BR": "Pinça na tela",
+      "tr": "Dokunmatik yakınlaştırma",
+      "he": "צביטה במסך מגע",
+      "vi": "Thu phóng trên màn hình cảm ứng"
     }
   },
   "desktop": {
@@ -20765,7 +20780,8 @@
     "server_tls": "服务器证书无效或已过期",
     "server_recovery": "请先在原服务器完成密码修改。",
     "invert_wheel": "翻转滚轮方向",
-    "native_touchpad": "原生触控板"
+    "native_touchpad": "原生触控板",
+    "touchscreen_pinch": "触屏捏合缩放"
   },
   "slint": [
     "此端口已被占用，",
@@ -21062,7 +21078,8 @@
     "采集方式",
     "翻转滚轮方向",
     "此账号未设置密码",
-    "原生触控板"
+    "原生触控板",
+    "触屏捏合缩放"
   ],
   "platforms": {
     "desktop": [
@@ -21887,7 +21904,8 @@
       "快捷键习惯",
       "物理位置",
       "自定义",
-      "原生触控板"
+      "原生触控板",
+      "触屏捏合缩放"
     ],
     "android": [
       "主题模式",

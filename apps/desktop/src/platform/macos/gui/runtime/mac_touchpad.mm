@@ -16,6 +16,9 @@ uint32_t Milliseconds(NSTimeInterval uptime) {
 struct MacTouchpad::Monitor {
   __weak NSView* view;
   id token = nil;
+  __weak NSEvent* monitored_magnify = nil;
+  std::optional<uint32_t> unphased_ms;
+  bool magnify_sequence = false;
   NSArray* identities = nil;
   NSTouchTypeMask old_types;
   TouchpadSender sender;
@@ -27,10 +30,23 @@ struct MacTouchpad::Monitor {
       : view(target), old_types(target.allowedTouchTypes), sender(std::move(send)) {
     // Read the view's touch callbacks, including those delivered alongside
     // recognized gestures. A magnify event alone has no reliable contact set.
-    installed = SetStreamTouchHandler(target, ^(NSEvent* event, bool cancelled) {
+    installed = SetStreamTouchHandler(target, ^(NSEvent* event, SEL selector) {
+      if (selector == @selector(magnifyWithEvent:)) {
+        // The local monitor may already have handled this exact event.
+        if (this->monitored_magnify != event) this->Handle(event);
+        return;
+      }
       if (this->sender.Magnifying()) return;
-      if (cancelled || !this->Accepts(event)) {
+      if (!this->Accepts(event)) {
         if (this->sender.Active()) this->Cancel();
+        return;
+      }
+      if (selector == @selector(touchesCancelledWithEvent:)) {
+        if (!this->sender.Active()) return;
+        // AppKit can take the pair away just as it starts a magnify.
+        // Let the next native delta start the fallback in this window.
+        if (this->sender.AwaitingPinchMotion()) this->magnify_sequence = false;
+        this->Cancel();
         return;
       }
       this->Samples(event);
@@ -56,7 +72,19 @@ struct MacTouchpad::Monitor {
 
   void Cancel() {
     identities = nil;
+    if (unphased_ms) magnify_sequence = false;
+    unphased_ms.reset();
     sender.Cancel();
+  }
+
+  void Refresh(uint32_t ms) {
+    if (unphased_ms && ms - *unphased_ms >= 180 && ms - *unphased_ms < 0x80000000u) {
+      sender.Magnify(TouchPhase::up, 0, ms);
+      magnify_sequence = false;
+      unphased_ms.reset();
+    }
+    sender.Refresh(ms);
+    CheckFallback();
   }
 
   bool Accepts(NSEvent* event) const {
@@ -88,15 +116,22 @@ struct MacTouchpad::Monitor {
       return event;
     }
     if (event.type == NSEventTypeMagnify) {
+      monitored_magnify = event;
       const auto phase = event.phase;
+      const uint32_t ms = Milliseconds(event.timestamp);
       TouchPhase step;
       if (phase & NSEventPhaseCancelled) step = TouchPhase::cancel;
       else if (phase & NSEventPhaseEnded) step = TouchPhase::up;
       else if (phase & NSEventPhaseBegan) step = TouchPhase::down;
-      else if (phase & NSEventPhaseChanged) step = TouchPhase::move;
-      else return event;
-      if (!sender.Magnify(step, event.magnification, Milliseconds(event.timestamp)))
-        return event;
+      else if ((phase & NSEventPhaseChanged) || phase == NSEventPhaseNone) {
+        // Some event streams start with a delta. Never restart on the tail
+        // of a gesture whose raw fingers have already lifted.
+        step = magnify_sequence ? TouchPhase::move : TouchPhase::down;
+      } else return event;
+      magnify_sequence = step == TouchPhase::down || step == TouchPhase::move;
+      if (phase == NSEventPhaseNone) unphased_ms = ms;
+      else unphased_ms.reset();
+      if (!sender.Magnify(step, event.magnification, ms)) return event;
       CheckFallback();
       // Let AppKit dispatch any associated raw callbacks to our view.
       return sender.Magnifying() ? nil : event;
@@ -174,8 +209,7 @@ MacTouchpad::MacTouchpad(void* view, TouchpadSender::Send send)
 MacTouchpad::~MacTouchpad() = default;
 void MacTouchpad::Cancel() { monitor_->Cancel(); }
 void MacTouchpad::Refresh() {
-  monitor_->sender.Refresh(Milliseconds(NSProcessInfo.processInfo.systemUptime));
-  monitor_->CheckFallback();
+  monitor_->Refresh(Milliseconds(NSProcessInfo.processInfo.systemUptime));
 }
 
 }  // namespace crossdesk

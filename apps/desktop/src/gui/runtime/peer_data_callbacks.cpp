@@ -628,6 +628,8 @@ void PeerEventHandler::OnReceiveDataBuffer(
         props->precise_wheel_supported_ = remote_action.i.supports_precise_wheel;
         props->native_touchpad_supported_ = remote_action.i.platform == HostPlatform::Windows &&
                                             remote_action.i.supports_native_touchpad;
+        props->touchscreen_pinch_supported_ = remote_action.i.platform == HostPlatform::Windows &&
+                                              remote_action.i.supports_native_touch;
         props->side_buttons_supported_ = remote_action.i.supports_side_buttons;
         const auto platform = remote_action.i.platform;
         auto layout_mode = KeyboardLayoutMode::Physical;

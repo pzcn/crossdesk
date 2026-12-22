@@ -8,6 +8,8 @@
 
 #include <remote_action.h>
 
+#include "touchscreen_pinch.h"
+
 namespace crossdesk {
 
 // One window owns one sender. Only suppress AppKit's wheel stream after
@@ -19,6 +21,7 @@ class TouchpadSender {
 
   bool Active() const { return !points_.empty(); }
   bool Magnifying() const { return pinch_.has_value(); }
+  bool AwaitingPinchMotion() const { return pending_ && !pending_->span_changed; }
 
   void Sample(std::vector<TouchContact> points, uint32_t ms) {
     // Once fallback has moved the pair, switching coordinates mid-pinch
@@ -30,12 +33,17 @@ class TouchpadSender {
     Submit(std::move(points), ms);
     if (!Active()) return;
     if (points_.size() != 2) pending_.reset();
-    if (moved) {
-      scroll_since_.reset();
-      if (pending_) {
-        // The physical movement already accounts for this magnification.
+    if (moved) scroll_since_.reset();
+    if (pending_) {
+      if (moved) pending_->raw_motion = true;
+      const double span = TouchpadSpan(points_);
+      if (!moved && !pending_->span) pending_->span = span;
+      if (moved && std::abs(span - pending_->span) >= .1) {
+        // Only a change in finger separation can cover magnification.
+        // Translation and sub-millimetre noise must not starve the fallback.
+        pending_->span = span;
         pending_->delta = 0;
-        pending_->moved = true;
+        pending_->span_changed = true;
         pending_->since = pending_->last_event = ms;
       }
     }
@@ -46,7 +54,7 @@ class TouchpadSender {
   bool Magnify(TouchPhase phase, double delta, uint32_t ms) {
     if (phase == TouchPhase::down) {
       if (pending_ || Magnifying() || points_.size() > 2 || !std::isfinite(delta)) return false;
-      pending_ = PendingPinch{ms, ms};
+      pending_ = PendingPinch{ms, ms, Active() ? TouchpadSpan(points_) : 0.0};
     }
     if (!pending_ && !Magnifying()) return false;
     if (phase == TouchPhase::cancel || !std::isfinite(delta)) {
@@ -57,7 +65,7 @@ class TouchpadSender {
     if (pending_) {
       // After a pause the next magnify can arrive just before its raw
       // sample. Do not switch an established raw stream on that first event.
-      if (pending_->moved && Expired(ms, pending_->last_event)) {
+      if (pending_->raw_motion && Expired(ms, pending_->last_event)) {
         pending_->since = ms;
         pending_->delta = 0;
       }
@@ -73,7 +81,7 @@ class TouchpadSender {
   }
 
   void Refresh(uint32_t ms) {
-    if (pending_ && !pending_->moved) ResolvePinch(ms, false);
+    if (pending_ && !pending_->raw_motion) ResolvePinch(ms, false);
     if (Active() && ms - last_ms_ >= 100) Submit(points_, ms);
   }
 
@@ -119,8 +127,10 @@ class TouchpadSender {
   struct PendingPinch {
     uint32_t since;
     uint32_t last_event;
+    double span;
     double delta = 0;
-    bool moved = false;
+    bool span_changed = false;
+    bool raw_motion = false;
   };
 
   static bool Expired(uint32_t ms, uint32_t since) {
@@ -134,7 +144,7 @@ class TouchpadSender {
     const auto pending = *pending_;
     if (!ending && (pending.delta == 0 || !Expired(ms, pending.since))) return true;
     pending_.reset();
-    if (pending.delta == 0 || (ending && pending.moved)) return true;
+    if (pending.delta == 0 || (ending && pending.span_changed)) return true;
     if (!Active()) {
       // A 40 mm initial span on the host's 120 mm pad leaves room to spread.
       Submit({{0, TouchPhase::down, 1.f / 3, .5f},

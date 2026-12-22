@@ -583,6 +583,7 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
           props->relative_mouse_supported_ = false;
           props->precise_wheel_supported_ = false;
           props->native_touchpad_supported_ = false;
+          props->touchscreen_pinch_supported_ = false;
           props->side_buttons_supported_ = false;
           props->supports_text_input_ = false;
           props->keyboard_layout_mode_ = KeyboardLayoutMode::Physical;

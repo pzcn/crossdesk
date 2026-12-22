@@ -95,6 +95,7 @@
 
 #include "platform/macos/runtime_daemon.h"
 #include "platform/macos/gui/runtime/mac_touchpad.h"
+#include "features/input/touchscreen_pinch.h"
 #include "platform/macos/gui/tray/mac_tray.h"
 #include "platform/macos/gui/video_frame_scheduler.h"
 #include "platform/macos/gui/metal_video_renderer.h"
@@ -3478,8 +3479,19 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     state.notice.clear();
   });
 #if defined(__APPLE__)
-  stream->set_native_touchpad_enabled(
-      remote_display_settings_.GetToolbarPreferences(view.session->device_preference_key_).native_touchpad);
+  const auto touch_settings =
+      remote_display_settings_.GetToolbarPreferences(view.session->device_preference_key_);
+  stream->set_native_touchpad_enabled(touch_settings.native_touchpad);
+  stream->set_touchscreen_pinch_enabled(touch_settings.touchscreen_pinch);
+  stream->on_save_touchscreen_pinch([this, &view](bool enabled) {
+    SaveToolbarPreference(*view.session, &ToolbarPreferences::touchscreen_pinch, enabled);
+    for (auto& [_, other] : ui_->streams) {
+      if (other.session->device_preference_key_ == view.session->device_preference_key_) {
+        other.window->set_touchscreen_pinch_enabled(enabled);
+        if (other.touchpad) other.touchpad->Cancel();
+      }
+    }
+  });
   stream->on_save_native_touchpad([this, &view](bool enabled) {
     SaveToolbarPreference(*view.session, &ToolbarPreferences::native_touchpad, enabled);
     for (auto& [_, other] : ui_->streams) {
@@ -6738,6 +6750,7 @@ void GuiApplication::SyncNativeTouchpad(StreamView& view) {
   const bool available = props->native_touchpad_supported_ && !props->view_only_ &&
                          props->connection_status_ == MiniRtcConnectionConnected;
   window->set_native_touchpad_available(available);
+  window->set_touchscreen_pinch_available(available && props->touchscreen_pinch_supported_);
   if (!available || !window->get_native_touchpad_enabled() || window->get_game_mode_enabled() ||
       !props->control_mouse_ || !view.Visible()) {
     view.touchpad.reset();
@@ -6746,7 +6759,8 @@ void GuiApplication::SyncNativeTouchpad(StreamView& view) {
   if (!view.touchpad) {
     auto* native = window->window().appkit_view();
     if (!native) return;
-    view.touchpad = std::make_unique<MacTouchpad>(native, [this, &view](const RemoteAction& frame) {
+    view.touchpad = std::make_unique<MacTouchpad>(native,
+        [this, &view, pinch = TouchscreenPinch{}](const RemoteAction& frame) mutable {
       const auto& session = view.session;
       std::optional<VideoPoint> anchor;
       // Cancellation belongs to the original peer even after focus changes.
@@ -6787,7 +6801,17 @@ void GuiApplication::SyncNativeTouchpad(StreamView& view) {
         position.pointer_sequence = ++pointer_sequence_;
         if (!send(position)) return false;
       }
-      return send(frame);
+      std::optional<TouchscreenPinch::Target> target;
+      const int display = session->selected_display_.load();
+      if (anchor && session->touchscreen_pinch_supported_ && view.window->get_touchscreen_pinch_enabled())
+        target = TouchscreenPinch::Target{display, anchor->x, anchor->y};
+      if (pinch.OnScreen() && !frame.contacts.empty() && !session->touchscreen_pinch_supported_)
+        return false;
+      const bool was_on_screen = pinch.OnScreen();
+      const bool sent = pinch.Forward(frame, target, display, send);
+      if (sent && !was_on_screen && pinch.OnScreen())
+        LOG_INFO("Sent two-finger touchscreen pinch to Windows");
+      return sent;
     });
   }
   if (!window->get_window_active() || !window->get_remote_cursor_over_frame())
